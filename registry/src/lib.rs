@@ -1,6 +1,7 @@
 //! The registry app: a GraphQL API served over HTTP.
 
 pub mod accounts;
+pub mod cors;
 pub mod fly;
 pub mod provisioning;
 mod schema;
