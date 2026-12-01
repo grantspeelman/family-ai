@@ -36,8 +36,9 @@ jobs:
             -f .devcontainer/compose.docker.yml \
             config --quiet
 
-      # registry/Dockerfile, the workspace's rust-version and the dev container each
-      # name the Rust version, because no one place can serve all three.
+      # registry/Dockerfile, family-app/Dockerfile, the workspace's rust-version and
+      # the dev container each name the Rust version, because no one place can serve
+      # them all.
       - name: Rust version pins match
         run: .devcontainer/rust-version-check.sh
 
@@ -328,6 +329,70 @@ jobs:
 
           docker build -f "$tree/registry/Dockerfile" -t family-ai-registry:extra-member "$tree"
 
+  # The family app image built from family-app/Dockerfile, started with no flags or
+  # environment beyond the published port, queried over HTTP, then stopped. The
+  # workspace tests run in the `tests` job.
+  family-app:
+    name: family-app
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FAMILY_APP_IMAGE: family-ai-family-app:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -f family-app/Dockerfile -t "$FAMILY_APP_IMAGE" .
+
+      - name: Image holds no Rust toolchain
+        run: |
+          if docker run --rm --entrypoint sh "$FAMILY_APP_IMAGE" -c 'command -v cargo || command -v rustc'; then
+            echo "the family app image contains cargo or rustc" >&2
+            exit 1
+          fi
+
+      - name: Run image, query it and stop it
+        run: |
+          container=family-app-ci
+          # Always show the logs and remove the container, pass or fail.
+          trap 'docker logs "$container" || true; docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$container" -p 127.0.0.1:8080:8080 "$FAMILY_APP_IMAGE"
+
+          ready=false
+          for _ in $(seq 1 30); do
+            if [ "$(curl -fsS http://127.0.0.1:8080/healthz 2>/dev/null)" = "ok" ]; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "family-app did not answer /healthz within 30 seconds" >&2
+            exit 1
+          fi
+
+          if [ "$(docker exec "$container" id -u)" != "10001" ]; then
+            echo "family-app is not running as UID 10001" >&2
+            exit 1
+          fi
+
+          if [ "$(docker exec "$container" printenv FAMILY_APP_ADDR)" != "0.0.0.0:8080" ]; then
+            echo "FAMILY_APP_ADDR is not 0.0.0.0:8080 in the container" >&2
+            exit 1
+          fi
+
+          # docker stop sends SIGTERM and, after its 10-second timeout, SIGKILL,
+          # which would give exit code 137. Exit code 0 means the app stopped
+          # cleanly on SIGTERM.
+          docker stop "$container" >/dev/null
+          exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$container")
+          if [ "$exit_code" != "0" ]; then
+            echo "family-app exited with code $exit_code after docker stop, not 0" >&2
+            exit 1
+          fi
+
   # Line coverage for the whole Cargo workspace, gated on a floor. cargo and
   # cargo-llvm-cov run in the dev container image, which ships llvm-tools-preview
   # and pins cargo-llvm-cov, so the image is the only pin and no third-party action
@@ -497,7 +562,7 @@ jobs:
     if: always()
     # Every CI job that must pass before merge is listed here. A new job must be
     # added to this list when it is introduced, or it does not gate merging.
-    needs: [image, smoke, workflows, tests, registry, cargo-deny, coverage, duplication, app]
+    needs: [image, smoke, workflows, tests, registry, family-app, cargo-deny, coverage, duplication, app]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

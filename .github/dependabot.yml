@@ -43,6 +43,22 @@ updates:
       - dependency-name: "rust"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
+  # The family app image. Only the `FROM` lines of family-app/Dockerfile are
+  # updated, as for /registry above: the Debian image of its `members` and runtime
+  # stages gets PRs, and the Rust image of its build stage stays on the dev
+  # container's RUST_VERSION, bumped by hand with the others.
+  - package-ecosystem: "docker"
+    directory: "/family-app"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "family-app"
+    ignore:
+      - dependency-name: "rust"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
   # The Flutter app's Dart packages: app/pubspec.yaml and app/pubspec.lock. The
   # Flutter SDK itself is pinned by hand in .devcontainer/Dockerfile.
   - package-ecosystem: "pub"
