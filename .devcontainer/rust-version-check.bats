@@ -6,9 +6,10 @@ bats_require_minimum_version 1.5.0
 setup() {
     CHECK="$BATS_TEST_DIRNAME/rust-version-check.sh"
     FIXTURE="$BATS_TEST_TMPDIR/repo"
-    mkdir -p "$FIXTURE/.devcontainer" "$FIXTURE/registry"
+    mkdir -p "$FIXTURE/.devcontainer" "$FIXTURE/registry" "$FIXTURE/family-app"
     printf 'ARG RUST_VERSION=1.93\n' > "$FIXTURE/.devcontainer/Dockerfile"
     printf 'FROM rust:1.93-slim-trixie AS build\n' > "$FIXTURE/registry/Dockerfile"
+    printf 'FROM rust:1.93-slim-trixie AS build\n' > "$FIXTURE/family-app/Dockerfile"
     printf '[workspace.package]\nrust-version = "1.93"\n' > "$FIXTURE/Cargo.toml"
 }
 
@@ -33,6 +34,20 @@ setup() {
     printf 'FROM rust:1.94-slim-trixie AS build\n' > "$FIXTURE/registry/Dockerfile"
     run "$CHECK" "$FIXTURE"
     [ "$status" -eq 1 ]
+}
+
+@test "a different family app image tag fails" {
+    printf 'FROM rust:1.94-slim-trixie AS build\n' > "$FIXTURE/family-app/Dockerfile"
+    run "$CHECK" "$FIXTURE"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"1.94"* ]]
+}
+
+@test "a missing family app Dockerfile fails" {
+    rm "$FIXTURE/family-app/Dockerfile"
+    run "$CHECK" "$FIXTURE"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"family-app/Dockerfile"* ]]
 }
 
 @test "a different workspace rust-version fails" {

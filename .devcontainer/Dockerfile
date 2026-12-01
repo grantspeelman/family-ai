@@ -58,8 +58,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Rust, through a pinned rustup-init, for the registry and family apps. Checksums:
 # the .sha256 next to each rustup-init under
 # https://static.rust-lang.org/rustup/archive/<version>/<target>/.
-# RUST_VERSION is bumped together with the rust image tag in registry/Dockerfile and
-# rust-version in Cargo.toml; .devcontainer/rust-version-check.sh fails CI if they differ.
+# RUST_VERSION is bumped together with the rust image tags in registry/Dockerfile and
+# family-app/Dockerfile and rust-version in Cargo.toml;
+# .devcontainer/rust-version-check.sh fails CI if they differ.
 # RUSTUP_HOME and the proxies are root-owned and readable by any UID, so they work
 # with no setup for vscode and for CI's --user runs. CARGO_HOME is set only for the
 # install: at run time it stays each user's own ~/.cargo, which holds the registry cache.

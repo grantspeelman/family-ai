@@ -141,9 +141,9 @@ Rust is installed through a pinned, checksummed rustup. The toolchain lives in
 `/usr/local/rustup` and its proxies in `/usr/local/cargo/bin`, both root-owned, so
 adding a component means changing the `Dockerfile` and rebuilding. `vscode` keeps its
 own `~/.cargo` for the registry cache. To bump Rust, change `RUST_VERSION` in the
-`Dockerfile`, the `rust` tag in `registry/Dockerfile`, `rust-version` in the root
-`Cargo.toml` and the Rust tests in the structure test together.
-`rust-version-check.sh` fails CI if the first three differ.
+`Dockerfile`, the `rust` tags in `registry/Dockerfile` and `family-app/Dockerfile`,
+`rust-version` in the root `Cargo.toml` and the Rust tests in the structure test
+together. `rust-version-check.sh` fails CI if the first four differ.
 
 The pinned `cargo-deny` checks workspace dependencies. `cargo-llvm-cov` runs CI's
 coverage check locally; `AGENTS.md`, "Running the checks", has the command.
