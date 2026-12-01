@@ -8,7 +8,7 @@ setup() {
     FIXTURE="$BATS_TEST_TMPDIR/repo"
     mkdir -p "$FIXTURE/.devcontainer" "$FIXTURE/registry"
     printf 'ARG RUST_VERSION=1.93\n' > "$FIXTURE/.devcontainer/Dockerfile"
-    printf 'FROM rust:1.93-slim-trixie AS toolchain\n' > "$FIXTURE/registry/Dockerfile"
+    printf 'FROM rust:1.93-slim-trixie AS build\n' > "$FIXTURE/registry/Dockerfile"
     printf '[workspace.package]\nrust-version = "1.93"\n' > "$FIXTURE/Cargo.toml"
 }
 
@@ -30,7 +30,7 @@ setup() {
 }
 
 @test "a different registry image tag fails" {
-    printf 'FROM rust:1.94-slim-trixie AS toolchain\n' > "$FIXTURE/registry/Dockerfile"
+    printf 'FROM rust:1.94-slim-trixie AS build\n' > "$FIXTURE/registry/Dockerfile"
     run "$CHECK" "$FIXTURE"
     [ "$status" -eq 1 ]
 }
@@ -42,7 +42,7 @@ setup() {
 }
 
 @test "a pin that cannot be read fails" {
-    printf 'FROM rust:latest AS toolchain\n' > "$FIXTURE/registry/Dockerfile"
+    printf 'FROM rust:latest AS build\n' > "$FIXTURE/registry/Dockerfile"
     run "$CHECK" "$FIXTURE"
     [ "$status" -eq 1 ]
     [[ "$output" == *"could not read"* ]]

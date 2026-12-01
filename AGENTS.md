@@ -34,7 +34,7 @@ Keep pull request titles and descriptions simple and high level. Add a Mermaid d
 | Path | What |
 | --- | --- |
 | `first-build-pr-sequence.md` in the repo root | The overall PR sequence and its working notes. |
-| `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the Rust code. Add each new crate to `members` and copy it into the build stage of `registry/Dockerfile`, because cargo loads every member. |
+| `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the Rust code. Add each new crate to `members`, the only list of members; `registry/Dockerfile` needs no change. |
 | `app/` | The Flutter front end for web, iPhone and Android. `app/README.md` explains it. |
 | `family-app/` | The family app: the Rust service that runs on each family's Machine, with SQLite on its volume. `family-app/README.md` explains it. |
 | `fly-mock/` | The Fly mock: a local stand-in for Fly's Machines API, so local dev and CI need no Fly token. `fly-mock/README.md` explains it. |

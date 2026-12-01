@@ -232,8 +232,10 @@ jobs:
             -v "$PWD:/repo" -w /repo "$IMAGE" \
             test --locked
 
-  # The registry image built from registry/Dockerfile, started and queried over HTTP.
-  # The workspace tests run in the `tests` job.
+  # The registry image built from registry/Dockerfile, started and queried over HTTP,
+  # then built again from a tree with an extra workspace member, to prove the
+  # Dockerfile needs no change when `members` grows. The workspace tests run in the
+  # `tests` job.
   registry:
     name: registry
     runs-on: ubuntu-latest
@@ -282,6 +284,49 @@ jobs:
             -d '{"query":"{ apiVersion }"}' http://127.0.0.1:8080/graphql)
           echo "$response"
           jq -e --arg v "$expected" '.data.apiVersion == $v' <<<"$response"
+
+      # registry/Dockerfile must build whatever crates are in the root Cargo.toml's
+      # `members`, without naming them. Build it from a copy of the checked-out
+      # files with one more member, generated here in its own top-level directory
+      # like the real ones; it never leaves the runner. Cargo.lock gets its entry
+      # from `cargo update --workspace`, in the Rust image registry/Dockerfile uses,
+      # which locks only the new member and leaves every other entry as it is, so
+      # the build keeps `--locked`. The check that the lock gained exactly the four
+      # lines of one entry guards that. The image above is built from the
+      # unmodified checkout; this one is only built.
+      - name: Build image with an extra workspace member
+        env:
+          EXTRA_MEMBER: ci-extra-member
+        run: |
+          tree="$RUNNER_TEMP/extra-member-tree"
+          mkdir "$tree"
+          git archive --format=tar HEAD | tar -x -C "$tree"
+
+          mkdir -p "$tree/$EXTRA_MEMBER/src"
+          printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2024"\npublish = false\n' \
+            "$EXTRA_MEMBER" > "$tree/$EXTRA_MEMBER/Cargo.toml"
+          printf 'fn main() {}\n' > "$tree/$EXTRA_MEMBER/src/main.rs"
+          sed -i -E "s/^members = \[/members = [\"$EXTRA_MEMBER\", /" "$tree/Cargo.toml"
+          if ! grep -Eq "^members = \[\"$EXTRA_MEMBER\", " "$tree/Cargo.toml"; then
+            echo "could not add $EXTRA_MEMBER to members in Cargo.toml" >&2
+            exit 1
+          fi
+
+          rust_image=$(sed -nE 's/^FROM (rust:[^ ]+) .*$/\1/p' registry/Dockerfile | head -n 1)
+          if [ -z "$rust_image" ]; then
+            echo "could not read the rust image from registry/Dockerfile" >&2
+            exit 1
+          fi
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CARGO_HOME=/tmp/cargo \
+            -v "$tree:/w" -w /w "$rust_image" cargo update --workspace
+          if [ "$(git diff --no-index --numstat Cargo.lock "$tree/Cargo.lock" | cut -f1,2)" != $'4\t0' ] \
+            || ! grep -qx "name = \"$EXTRA_MEMBER\"" "$tree/Cargo.lock"; then
+            echo "Cargo.lock did not gain exactly one entry, for $EXTRA_MEMBER" >&2
+            git diff --no-index Cargo.lock "$tree/Cargo.lock" >&2 || true
+            exit 1
+          fi
+
+          docker build -f "$tree/registry/Dockerfile" -t family-ai-registry:extra-member "$tree"
 
   # Line coverage for the whole Cargo workspace, gated on a floor. cargo and
   # cargo-llvm-cov run in the dev container image, which ships llvm-tools-preview

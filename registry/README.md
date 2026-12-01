@@ -137,4 +137,6 @@ docker build -f registry/Dockerfile -t family-ai-registry .
 docker run --rm -p 127.0.0.1:8080:8080 family-ai-registry
 ```
 
+The image is for production only: the build stage compiles the registry with the Rust image named in the Dockerfile, and the final stage holds only the binary on `debian:trixie-slim`. A new workspace crate needs no change to the Dockerfile. Its `members` stage copies every directory that holds a `Cargo.toml`, so cargo can load the whole workspace, and the Dockerfile's header explains how.
+
 The image listens on `0.0.0.0:8080` inside the container and runs as UID 10001. It sets `REGISTRY_DB_PATH=/data/registry.db`, and `/data` is owned by UID 10001. There is no volume, so the database is lost with the container unless you mount one at `/data`.
