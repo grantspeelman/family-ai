@@ -1,6 +1,6 @@
 # Cargo workspace for the Rust code in this repo. Each member is a crate in its
-# own directory; add new ones to `members` and to the COPY lines in
-# registry/Dockerfile, because cargo loads every member.
+# own directory; add new ones to `members`. This is the only list of members:
+# registry/Dockerfile finds them itself, so it needs no change.
 [workspace]
 members = ["family-app", "fly-mock", "registry"]
 resolver = "3"

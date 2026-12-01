@@ -26,8 +26,9 @@ updates:
     commit-message:
       prefix: "devcontainer"
 
-  # The registry app image. Only the `FROM` lines of registry/Dockerfile are updated.
-  # The Rust image stays on the dev container's RUST_VERSION and the workspace's
+  # The registry app image. Only the `FROM` lines of registry/Dockerfile are updated:
+  # the Rust image of its build stage, and the Debian image of its `members` and
+  # runtime stages. The Rust image stays on the dev container's RUST_VERSION and the workspace's
   # `rust-version`; bump the three together by hand. The image's tag floats across
   # patch releases, which arrive on rebuild, so Dependabot proposes no Rust image bumps. The Debian runtime image still gets PRs.
   - package-ecosystem: "docker"
