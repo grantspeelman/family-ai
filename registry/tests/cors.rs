@@ -35,7 +35,7 @@ async fn send(
     request: Request<Body>,
 ) -> (StatusCode, HeaderMap) {
     let store = common::fresh_store(&format!("cors-{name}")).await;
-    let app = registry::cors::with_cors(registry::app(store, None), allowed);
+    let app = registry::app_with_cors(store, None, allowed);
     let response = app.oneshot(request).await.unwrap();
     (response.status(), response.headers().clone())
 }
@@ -59,6 +59,14 @@ fn post(origin: &str) -> Request<Body> {
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"query":"{ apiVersion }"}"#))
         .unwrap()
+}
+
+fn assert_varies_on_origin(headers: &HeaderMap) {
+    let vary = headers[header::VARY].to_str().unwrap();
+    assert!(
+        vary.split(',').any(|name| name.trim() == "origin"),
+        "vary: {vary}"
+    );
 }
 
 fn assert_no_cors_headers(headers: &HeaderMap) {
@@ -115,7 +123,7 @@ async fn preflight_from_an_allowed_origin_is_answered() {
         allowed_headers.contains("content-type"),
         "headers: {allowed_headers}"
     );
-    assert_eq!(headers[header::VARY], "origin");
+    assert_varies_on_origin(&headers);
 }
 
 #[tokio::test]
@@ -124,7 +132,7 @@ async fn post_from_an_allowed_origin_carries_the_origin() {
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], ALLOWED);
-    assert_eq!(headers[header::VARY], "origin");
+    assert_varies_on_origin(&headers);
 }
 
 #[tokio::test]
@@ -135,14 +143,19 @@ async fn a_disallowed_origin_gets_no_allow_origin() {
         preflight(DISALLOWED),
     )
     .await;
-    assert!(!status.is_success(), "status {status}");
-    assert_no_cors_headers(&headers);
+    // CorsLayer answers every preflight itself, but without Allow-Origin, so
+    // the browser refuses to send the real request.
+    assert!(status.is_success(), "status {status}");
+    assert!(
+        !headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        "{headers:?}"
+    );
 
     let (status, headers) = send("post-disallowed", origins(Some(ALLOWED)), post(DISALLOWED)).await;
     // The request is still served; the browser withholds the response.
     assert_eq!(status, StatusCode::OK);
     assert_no_cors_headers(&headers);
-    assert_eq!(headers[header::VARY], "origin");
+    assert_varies_on_origin(&headers);
 }
 
 #[tokio::test]

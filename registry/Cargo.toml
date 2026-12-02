@@ -22,6 +22,7 @@ diesel_migrations = { version = "2.4", default-features = false, features = ["sq
 # coexist in one Cargo workspace, so the workspace keeps to this one stack.
 libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.6", default-features = false, features = ["cors"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

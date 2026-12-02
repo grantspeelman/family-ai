@@ -65,16 +65,19 @@ curl -s -H 'Content-Type: application/json' \
 
 ## CORS
 
-A browser app on another origin, such as the Flutter app in `app/`, can call `/graphql` only if its origin is listed in `REGISTRY_ALLOWED_ORIGINS`, a comma-separated list such as `http://localhost:5000,https://app.example.com`. Each entry must match the browser's `Origin` header exactly: scheme, host and port, with no trailing slash. Blank entries are skipped.
+A browser app on another origin, such as the Flutter app in `app/`, can call `/graphql` only if its origin is listed in `REGISTRY_ALLOWED_ORIGINS`, a comma-separated list such as `http://localhost:5000,https://app.example.com`. Each entry must match the browser's `Origin` header exactly: scheme, host and port, with no trailing slash. Blank entries, and entries with characters a header cannot hold, are skipped.
+
+CORS comes from `tower-http`'s `CorsLayer`, on the `/graphql` route only.
 
 | Request | Response |
 | --- | --- |
-| `OPTIONS /graphql` preflight from a listed origin | `204` with `Access-Control-Allow-Origin` set to that origin, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` and `Access-Control-Max-Age: 600`. |
+| `OPTIONS /graphql` preflight from a listed origin | `200` with an empty body, `Access-Control-Allow-Origin` set to that origin, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` and `Access-Control-Max-Age: 600`. |
+| `OPTIONS /graphql` from an unlisted origin, or with no `Origin` | `200` with an empty body and no `Access-Control-Allow-Origin`, so the browser does not send the real request. The request never reaches the GraphQL API. |
 | Any other `/graphql` request from a listed origin | The normal response, plus `Access-Control-Allow-Origin` set to that origin. |
-| `/graphql` from an unlisted origin, or with no `Origin` | No `Access-Control-*` headers, so the browser blocks the response. A preflight gets `405`. |
-| Any other path | No `Access-Control-*` headers. |
+| Any other `/graphql` request from an unlisted origin, or with no `Origin` | The normal response with no `Access-Control-*` headers, so the browser withholds it. |
+| Any other path | No CORS headers. |
 
-While the variable is set, `/graphql` responses carry `Vary: origin`. With it unset or blank, the registry sends no CORS headers at all.
+While the variable is set, every `/graphql` response carries `Vary: origin, access-control-request-method, access-control-request-headers`. With it unset or blank, the registry sends no CORS headers at all, and `OPTIONS /graphql` gets `405`.
 
 ```sh
 REGISTRY_DB_PATH=target/registry.db REGISTRY_ALLOWED_ORIGINS=http://localhost:5000 \

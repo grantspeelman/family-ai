@@ -1,6 +1,6 @@
 use registry::{
     accounts::{AccountStore, db_path_from},
-    cors::{AllowedOrigins, with_cors},
+    cors::AllowedOrigins,
     fly::{FlyClient, FlyConfig},
     provisioning::{Provisioner, machine_port_from},
 };
@@ -56,7 +56,7 @@ async fn main() {
         Err(_) => eprintln!("registry: listening on {addr}"),
     }
     let allowed_origins = AllowedOrigins::from_lookup(|name| std::env::var_os(name));
-    let app = with_cors(registry::app(store, provisioner), allowed_origins);
+    let app = registry::app_with_cors(store, provisioner, allowed_origins);
     if let Err(err) = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await
