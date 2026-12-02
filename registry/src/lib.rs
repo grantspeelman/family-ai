@@ -1,6 +1,7 @@
 //! The registry app: a GraphQL API served over HTTP.
 
 pub mod accounts;
+pub mod cors;
 pub mod fly;
 pub mod provisioning;
 mod schema;
@@ -11,6 +12,7 @@ use async_graphql::{
 };
 use async_graphql_axum::GraphQL;
 use axum::{Router, routing::get, routing::post_service};
+use cors::AllowedOrigins;
 use provisioning::Provisioner;
 
 /// The root of every GraphQL query.
@@ -215,12 +217,26 @@ pub fn schema(store: AccountStore, provisioner: Option<Provisioner>) -> Registry
         .finish()
 }
 
-/// Builds the HTTP app: `POST /graphql` and `GET /healthz`.
+/// Builds the HTTP app: `POST /graphql` and `GET /healthz`, with no CORS.
 pub fn app(store: AccountStore, provisioner: Option<Provisioner>) -> Router {
+    app_with_cors(store, provisioner, AllowedOrigins::default())
+}
+
+/// Builds the HTTP app with CORS on `/graphql` for the `allowed` origins.
+/// With none allowed, it is the same as [`app`] and sends no CORS headers.
+pub fn app_with_cors(
+    store: AccountStore,
+    provisioner: Option<Provisioner>,
+    allowed: AllowedOrigins,
+) -> Router {
+    let graphql = post_service(GraphQL::new(schema(store, provisioner)));
+    // On the route, not the router, so other paths get no CORS headers. A
+    // method router's layer also wraps its 405 fallback, so it sees OPTIONS.
+    let graphql = match allowed.layer() {
+        Some(cors) => graphql.layer(cors),
+        None => graphql,
+    };
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
-        .route(
-            "/graphql",
-            post_service(GraphQL::new(schema(store, provisioner))),
-        )
+        .route("/graphql", graphql)
 }

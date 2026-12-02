@@ -1,4 +1,4 @@
-//! The registry binary's provisioning config, startup step and log lines.
+//! The registry binary's provisioning and CORS config, startup step and log lines.
 
 use std::{
     io::{BufRead, BufReader},
@@ -24,7 +24,8 @@ fn registry() -> Command {
         .env("REGISTRY_ADDR", "127.0.0.1:0")
         .env("FLY_API_TOKEN", TOKEN_MARKER)
         .env_remove("FLY_API_HOSTNAME")
-        .env_remove("REGISTRY_FAMILY_APP_PORT");
+        .env_remove("REGISTRY_FAMILY_APP_PORT")
+        .env_remove("REGISTRY_ALLOWED_ORIGINS");
     command
 }
 
@@ -197,4 +198,28 @@ fn without_fly_the_registry_starts_and_says_provisioning_is_disabled() {
 
     assert!(stderr.contains("provisioning is disabled"), "{stderr}");
     assert!(!stderr.contains(TOKEN_MARKER), "{stderr}");
+}
+
+#[tokio::test]
+async fn the_binary_reads_the_allowed_origins() {
+    const ORIGIN: &str = "http://localhost:5000";
+    let mut command = registry();
+    command
+        .env("REGISTRY_DB_PATH", common::fresh_db("binary-cors"))
+        .env("REGISTRY_ALLOWED_ORIGINS", ORIGIN);
+    let running = Running::start(command);
+
+    let response = reqwest::Client::new()
+        .request(
+            reqwest::Method::OPTIONS,
+            format!("{}/graphql", running.base_url),
+        )
+        .header("origin", ORIGIN)
+        .header("access-control-request-method", "POST")
+        .send()
+        .await
+        .unwrap();
+
+    assert!(response.status().is_success(), "{}", response.status());
+    assert_eq!(response.headers()["access-control-allow-origin"], ORIGIN);
 }
