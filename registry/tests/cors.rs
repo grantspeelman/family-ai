@@ -78,30 +78,97 @@ fn assert_no_cors_headers(headers: &HeaderMap) {
     }
 }
 
-#[test]
-fn the_variable_is_a_comma_separated_list() {
-    let parsed = origins(Some(&format!(" {ALLOWED} ,, {OTHER_ALLOWED},")));
-    assert!(parsed.allows(ALLOWED));
-    assert!(parsed.allows(OTHER_ALLOWED));
-    assert!(!parsed.allows(DISALLOWED));
-    assert!(!parsed.is_empty());
+/// Sends a preflight from `origin` with the variable set to `value`, and
+/// returns the status and the `Access-Control-Allow-Origin` it got, if any.
+async fn preflight_with(
+    name: &str,
+    value: Option<&str>,
+    origin: &str,
+) -> (StatusCode, Option<String>) {
+    let (status, headers) = send(name, origins(value), preflight(origin)).await;
+    let allow_origin = headers
+        .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .map(|value| value.to_str().unwrap().to_owned());
+    (status, allow_origin)
 }
 
-#[test]
-fn unset_or_blank_allows_no_origin() {
-    for value in [None, Some(""), Some(" , ")] {
-        let parsed = origins(value);
-        assert!(parsed.is_empty(), "{value:?}");
-        assert!(!parsed.allows(ALLOWED), "{value:?}");
+#[tokio::test]
+async fn the_variable_is_a_comma_separated_list() {
+    let value = format!(" {ALLOWED} ,, {OTHER_ALLOWED},");
+    for (i, origin) in [ALLOWED, OTHER_ALLOWED].into_iter().enumerate() {
+        let (_, allow_origin) = preflight_with(&format!("list-{i}"), Some(&value), origin).await;
+        assert_eq!(allow_origin.as_deref(), Some(origin));
+    }
+    let (_, allow_origin) = preflight_with("list-other", Some(&value), DISALLOWED).await;
+    assert_eq!(allow_origin, None);
+}
+
+#[tokio::test]
+async fn origins_match_exactly() {
+    let near_misses = [
+        "http://localhost:5000/",
+        "HTTP://LOCALHOST:5000",
+        "http://localhost:50001",
+        "https://localhost:5000",
+    ];
+    for (i, origin) in near_misses.into_iter().enumerate() {
+        let (_, allow_origin) = preflight_with(&format!("exact-{i}"), Some(ALLOWED), origin).await;
+        assert_eq!(allow_origin, None, "{origin}");
     }
 }
 
-#[test]
-fn origins_match_exactly() {
-    let parsed = origins(Some(ALLOWED));
-    assert!(!parsed.allows("http://localhost:5000/"));
-    assert!(!parsed.allows("HTTP://LOCALHOST:5000"));
-    assert!(!parsed.allows("http://localhost:50001"));
+#[tokio::test]
+async fn unset_blank_or_all_skipped_sends_no_cors_headers() {
+    // `*` is not supported and an entry with a newline cannot be a header
+    // value, so both are skipped, leaving nothing allowed.
+    let values = [
+        None,
+        Some(""),
+        Some(" , "),
+        Some("*"),
+        Some(" * , "),
+        Some("http://a\nb"),
+    ];
+    for (i, value) in values.into_iter().enumerate() {
+        let (status, headers) =
+            send(&format!("none-{i}"), origins(value), preflight(ALLOWED)).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{value:?}");
+        assert_no_cors_headers(&headers);
+        assert!(!headers.contains_key(header::VARY), "{value:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_star_or_invalid_entry_is_skipped_and_the_rest_still_apply() {
+    for (i, value) in [format!("*,{ALLOWED}"), format!("http://a\nb,{ALLOWED}")]
+        .iter()
+        .enumerate()
+    {
+        let (status, allow_origin) =
+            preflight_with(&format!("skip-ok-{i}"), Some(value), ALLOWED).await;
+        assert!(status.is_success(), "{value:?}: {status}");
+        assert_eq!(allow_origin.as_deref(), Some(ALLOWED), "{value:?}");
+
+        let (_, allow_origin) =
+            preflight_with(&format!("skip-other-{i}"), Some(value), DISALLOWED).await;
+        assert_eq!(allow_origin, None, "{value:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_preflight_without_an_origin_gets_no_allow_origin() {
+    let request = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/graphql")
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers) = send("preflight-no-origin", origins(Some(ALLOWED)), request).await;
+    assert!(status.is_success(), "status {status}");
+    assert!(
+        !headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        "{headers:?}"
+    );
 }
 
 #[tokio::test]
