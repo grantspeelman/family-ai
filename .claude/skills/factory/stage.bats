@@ -1,25 +1,38 @@
 #!/usr/bin/env bats
 # The factory's stage change, run against a fake gh first on PATH that keeps
-# one issue's labels in a file and logs each edit. Needs no network.
+# one issue's labels in a file and logs every call. Needs no network.
 
 setup() {
     SCRIPT="$BATS_TEST_DIRNAME/stage.sh"
     SHIMS="$BATS_TEST_TMPDIR/shims"
     LABELS="$BATS_TEST_TMPDIR/labels"
     CALLS="$BATS_TEST_TMPDIR/calls"
+    ALL_CALLS="$BATS_TEST_TMPDIR/all-calls"
+    VIEWS="$BATS_TEST_TMPDIR/views"
     mkdir -p "$SHIMS"
     : >"$LABELS"
     : >"$CALLS"
-    export LABELS CALLS
-    unset GH_VIEW_STATUS GH_EDIT_STATUS GH_EDIT_NOOP
-    # view prints one label name per line, as --jq '.labels[].name' would.
+    : >"$ALL_CALLS"
+    : >"$VIEWS"
+    export LABELS CALLS ALL_CALLS VIEWS
+    unset GH_VIEW_STATUS GH_VIEW2_STATUS GH_EDIT_STATUS GH_EDIT_NOOP
+    # Every call is logged to ALL_CALLS; edits also to CALLS.
+    # view prints one label name per line, as --jq '.labels[].name' would. The
+    # first view exits GH_VIEW_STATUS, later ones (the read-back) GH_VIEW2_STATUS.
     # edit applies --remove-label and --add-label to the labels file, unless
     # GH_EDIT_NOOP is set.
     cat >"$SHIMS/gh" <<'SHIM'
 #!/bin/bash
+echo "$*" >>"$ALL_CALLS"
 case "$1 $2" in
 "issue view")
-    [ "${GH_VIEW_STATUS:-0}" -eq 0 ] || exit "$GH_VIEW_STATUS"
+    echo view >>"$VIEWS"
+    if [ "$(wc -l <"$VIEWS")" -eq 1 ]; then
+        status=${GH_VIEW_STATUS:-0}
+    else
+        status=${GH_VIEW2_STATUS:-0}
+    fi
+    [ "$status" -eq 0 ] || exit "$status"
     cat "$LABELS"
     ;;
 "issue edit")
@@ -109,6 +122,13 @@ SHIM
     [ "$status" -eq 2 ]
 }
 
+@test "a failed read-back after a good edit fails" {
+    GH_VIEW2_STATUS=1 run "$SCRIPT" 42 spec
+    [ "$status" -eq 2 ]
+    [ "$(cat "$CALLS")" = "issue edit 42 --add-label factory:spec" ]
+    [ "$(wc -l <"$VIEWS")" -eq 2 ]
+}
+
 @test "an edit that exits 0 but doesn't land fails" {
     GH_EDIT_NOOP=1 run "$SCRIPT" 42 spec
     [ "$status" -eq 2 ]
@@ -120,5 +140,5 @@ SHIM
         run "$SCRIPT" $a
         [ "$status" -eq 2 ]
     done
-    [ ! -s "$CALLS" ]
+    [ ! -s "$ALL_CALLS" ]
 }
