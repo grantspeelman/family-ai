@@ -44,5 +44,5 @@ Two or three sentences on why. For ESCALATE, say what the human should read clos
 
 ## Rules
 
-- Read only from GitHub. Never post, edit, label, merge or change project fields.
+- Read only from GitHub. Never post, edit, label or merge.
 - Be concise. Don't run builds or tests. The decision is public: follow the public-repo rule in `AGENTS.md`.

@@ -41,6 +41,6 @@ Use `VERDICT: CHANGES` only for problems that must be fixed before merge. Put mi
 
 ## Rules
 
-- Read only from GitHub. Never post, edit, label or change project fields.
+- Read only from GitHub. Never post, edit or label.
 - Be concise. Don't run builds or tests; the build notes and CI cover that.
 - The review is public: follow the public-repo rule in `AGENTS.md`.

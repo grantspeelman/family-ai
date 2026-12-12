@@ -41,5 +41,5 @@ From round 2: how you addressed each CHANGES item, CI failure or rework note.
 
 ## Rules
 
-- Read only from GitHub. Never post, edit, label or change project fields.
+- Read only from GitHub. Never post, edit or label.
 - Be concise. The notes are public: follow the public-repo rule in `AGENTS.md`.
