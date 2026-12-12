@@ -10,5 +10,16 @@
         ]
       }
     ]
+  },
+  "extraKnownMarketplaces": {
+    "gps-skills": {
+      "source": {
+        "source": "github",
+        "repo": "grantspeelman/skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "gps-skills@gps-skills": true
   }
 }
