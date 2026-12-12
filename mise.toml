@@ -81,8 +81,8 @@ url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v{{ version }
 # bats-core has no release assets, so this is GitHub's archive of the tag.
 # Cloud sessions cannot download that archive, so .claude/hooks/session-start.sh
 # leaves http:bats out of mise there and installs bats from a git checkout of the
-# tag, checked against a pinned commit. Keep BATS_VERSION in that hook in step
-# with this version.
+# pinned commit of that tag. Keep BATS_VERSION in that hook in step with this
+# version.
 [tools."http:bats"]
 version = "1.14.0"
 url = "https://github.com/bats-core/bats-core/archive/refs/tags/v{{ version }}.tar.gz"

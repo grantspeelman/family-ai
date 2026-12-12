@@ -105,6 +105,7 @@ export PATH="$mise_paths:$PATH"
 
 # mise.toml's [env] variables, such as FLUTTER_SUPPRESS_ANALYTICS, for this hook
 # and later commands. Shims would have set them; bin directories do not.
+command -v jq >/dev/null || { echo "session-start: jq is required" >&2; exit 1; }
 mise_env="$(mise env --json)"
 jq -e 'type == "object"' <<<"$mise_env" >/dev/null
 mise_env_lines=()
@@ -123,7 +124,14 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   touch "$CLAUDE_ENV_FILE"
   env_tmp="$(mktemp)"
   trap 'rm -f "$env_tmp"' EXIT
-  sed '/^# >>> session-start.sh$/,/^# <<< session-start.sh$/d' "$CLAUDE_ENV_FILE" >"$env_tmp"
+  # Drop a start-to-end block; keep an unterminated start marker and what follows.
+  awk '
+    $0 == "# >>> session-start.sh" && !held { held = 1; buf = $0 "\n"; next }
+    held && $0 == "# <<< session-start.sh" { held = 0; buf = ""; next }
+    held { buf = buf $0 "\n"; next }
+    { print }
+    END { if (held) printf "%s", buf }
+  ' "$CLAUDE_ENV_FILE" >"$env_tmp"
   {
     echo "# >>> session-start.sh"
     # $PATH stays literal so it expands when the env file is sourced.
