@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # SessionStart hook for Claude Code on the web.
-# Fetches crates and builds the workspace, tests included, so cargo test starts
-# from a warm cache. Does nothing outside a cloud session, where the dev
-# container covers setup. Safe to run more than once.
+# Sets up a cloud session with the same tools as the dev container:
+# - installs a pinned, checksum-checked mise into ~/.local/bin;
+# - installs the tools pinned in mise.toml, from the URLs and checksums in mise.lock;
+# - installs the Rust toolchain that rust-toolchain.toml names, through rustup;
+# - puts mise's tools on PATH for later commands, through CLAUDE_ENV_FILE;
+# - installs the lefthook git hooks;
+# - fetches crates and builds the workspace, tests included, so cargo test starts
+#   from a warm cache;
+# - fetches the Flutter app's packages.
+# Does nothing outside a cloud session, where the dev container covers setup.
+# Safe to run more than once: each step skips work that is already done.
 set -euo pipefail
 
 if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
@@ -11,5 +19,67 @@ fi
 
 cd "${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
+# mise itself. The checksums are those in the release's SHASUMS256.txt.
+MISE_VERSION=2026.12.7
+MISE_SHA256_X64=76af7c63ab8c198f9a3e071839b6b3d1b68697d39e99b9af7d3b3c103abefc1d
+MISE_SHA256_ARM64=c62afb6a98df20fb9c874c69df6deea0e22390a47e3f5360c1a8977741307740
+
+bin_dir="$HOME/.local/bin"
+mise_bin="$bin_dir/mise"
+export PATH="$bin_dir:$PATH"
+
+if ! "$mise_bin" --version 2>/dev/null | grep -q "^${MISE_VERSION} "; then
+  case "$(uname -m)" in
+    x86_64 | amd64) mise_arch=x64; mise_sha256="$MISE_SHA256_X64" ;;
+    aarch64 | arm64) mise_arch=arm64; mise_sha256="$MISE_SHA256_ARM64" ;;
+    *) echo "session-start: unsupported architecture $(uname -m)" >&2; exit 1 ;;
+  esac
+  mkdir -p "$bin_dir"
+  tmp="$(mktemp "$bin_dir/.mise.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+    "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${mise_arch}" \
+    -o "$tmp"
+  echo "${mise_sha256}  $tmp" | sha256sum -c --quiet -
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$mise_bin"
+  trap - EXIT
+fi
+
+# Install only what mise.lock pins: no version lookups, and every download is
+# checked against the lockfile's checksum.
+export MISE_LOCKED=1
+mise trust --quiet "$PWD/mise.toml"
+# bats comes from GitHub's archive of its tag, which cloud sessions may not be able
+# to download. Install the other tools strictly, then try bats on its own. If bats
+# fails, disable it for the session so `mise exec` does not keep retrying it.
+env_lines=()
+MISE_DISABLE_TOOLS=http:bats mise install --quiet
+if ! mise install --quiet http:bats; then
+  echo "session-start: bats was not installed; the .lefthook/*.bats tests need it" >&2
+  env_lines+=("export MISE_DISABLE_TOOLS=http:bats")
+fi
+
+mise_shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+export PATH="$mise_shims:$PATH"
+
+# Later Bash commands in this session read CLAUDE_ENV_FILE. Add each line once.
+if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
+  touch "$CLAUDE_ENV_FILE"
+  env_lines+=("export PATH=\"$mise_shims:$bin_dir:\$PATH\"" "export MISE_LOCKED=1")
+  for line in "${env_lines[@]}"; do
+    grep -qxF "$line" "$CLAUDE_ENV_FILE" || printf '%s\n' "$line" >>"$CLAUDE_ENV_FILE"
+  done
+fi
+
+lefthook install
+
+# rustup reads rust-toolchain.toml and installs that toolchain and its components.
+rustup toolchain install
 cargo fetch --locked
 cargo build --workspace --all-targets --locked
+
+# Flutter publishes no Linux arm64 SDK, so mise installs it on x64 only.
+if command -v flutter >/dev/null 2>&1; then
+  (cd app && flutter pub get --enforce-lockfile)
+fi

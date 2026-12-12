@@ -40,6 +40,18 @@ family-ai is being built the careful way round: guardrails first, house second. 
 | The house rules (for humans and agents) | [AGENTS.md](AGENTS.md) and [docs/conventions.md](docs/conventions.md) |
 | A dev environment | [.devcontainer/README.md](.devcontainer/README.md) |
 
+## Local setup with mise
+
+The dev container is still the main dev environment. To get the same tools without it, use [mise](https://mise.jdx.dev). `mise.toml` pins the tools and `mise.lock` pins their downloads and checksums.
+
+1. Install mise: see [Getting started](https://mise.jdx.dev/getting-started.html).
+2. From the repo root, run `mise install`.
+3. Run `lefthook install` to set up the git hooks.
+
+Rust is not installed by mise. Install [rustup](https://rustup.rs), then run `rustup toolchain install` from the repo root. rustup reads the pinned toolchain from `rust-toolchain.toml`.
+
+mise does not cover Chrome and chromedriver for the Flutter web tests, or system packages such as sqlite, build-essential and pkg-config. Install those with your OS package manager. Flutter has no Linux arm64 SDK, so mise skips it there.
+
 ## Licence
 
 [AGPL-3.0](LICENSE).
