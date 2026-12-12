@@ -43,7 +43,7 @@ shares, so it survives rebuilds and covers both entry points.
 |---|---|
 | **Files** | Only this checkout, at `/workspace`. No host home directory, `~/.ssh` or `~/.claude`. |
 | **SSH** | Your host ssh-agent, forwarded as a socket. `start.sh` starts an agent and runs `ssh-add` if it needs to. The container can use your key to sign, but it can't read or copy the key. GitHub's host keys are pinned in the image. |
-| **GitHub API** | A fine-grained token for this repo only, plus an optional classic token with only the `project` scope for the `/factory` board. They come from a file on the host, outside the repo. See [GitHub token](#github-token). |
+| **GitHub API** | A fine-grained token for this repo only. It comes from a file on the host, outside the repo. See [GitHub token](#github-token). |
 | **Claude** | Its own config (the volume above), with `permissions.defaultMode = bypassPermissions`. Your host Claude settings are untouched. |
 | **Network** | Outbound access is not filtered. |
 
@@ -52,9 +52,8 @@ Inside the container the `vscode` user has passwordless `sudo`.
 ## GitHub token
 
 The token comes from a file on the host, outside the repo:
-`~/.config/family-ai/gh.env`, a line `GH_TOKEN=<token>` and an optional second
-line `GH_PROJECT_TOKEN=<token>`. Compose reads it through `env_file` in
-`docker-compose.yml`, so `start.sh` and VS Code use the same file. The file is optional: without it the container starts and `gh` is
+`~/.config/family-ai/gh.env`, a line `GH_TOKEN=<token>`. Compose reads it
+through `env_file` in `docker-compose.yml`, so `start.sh` and VS Code use the same file. The file is optional: without it the container starts and `gh` is
 unauthenticated. The long `env_file` form needs Docker Compose 2.24 or newer.
 A `GH_TOKEN` exported in your shell or placed in `.devcontainer/.env` is no
 longer passed into the container; use the file. `${HOME}` is expanded by
@@ -69,9 +68,9 @@ access tokens):
 - Expiration: 30 days.
 - Repository access: only this repository.
 - Permissions: Metadata (read), Contents (read and write), Pull requests (read
-  and write), Issues (read and write, if agents need issues), Actions (read),
-  Checks (read), Commit statuses (read). Add Workflows (read and write) only when
-  agents must edit workflow files.
+  and write), Issues (read and write; `/factory` keeps its state on issues),
+  Actions (read), Checks (read), Commit statuses (read). Add Workflows (read and
+  write) only when agents must edit workflow files.
 - Do not grant Administration, Secrets, Environments, Pages or Webhooks.
 
 **Store it** without putting it in shell history (the prompt hides what you
@@ -84,25 +83,11 @@ mkdir -p ~/.config/family-ai && chmod 700 ~/.config/family-ai
 
 The directory should be mode 700 and the file mode 600; `start.sh` warns if not.
 
-**Project token (optional).** Only the `/factory` board needs it: fine-grained
-tokens can't reach a user-owned GitHub Project, so `gh project` commands use this
-one instead. Create a classic token (Developer settings, Personal access tokens,
-Tokens (classic)) with only the `project` scope and a 30-day expiry, and don't
-authorise it for any SSO organisation. The first time, append it to the same
-file (renewal uses the replace command below):
+**Renew every 30 days.** Create the new token, then run this, which replaces
+only the `GH_TOKEN` line:
 
 ```sh
-(umask 077; read -rs T && printf 'GH_PROJECT_TOKEN=%s\n' "$T" >> ~/.config/family-ai/gh.env; unset T)
-```
-
-**Renew every 30 days.** The tokens expire on their own dates, so each renews
-alone. Create the new token, then run its command, which replaces only its line:
-
-```sh
-# GH_TOKEN
 (umask 077; f=~/.config/family-ai/gh.env; grep -v '^GH_TOKEN=' "$f" > "$f.new"; read -rs T && printf 'GH_TOKEN=%s\n' "$T" >> "$f.new" && mv "$f.new" "$f"; unset T)
-# GH_PROJECT_TOKEN
-(umask 077; f=~/.config/family-ai/gh.env; grep -v '^GH_PROJECT_TOKEN=' "$f" > "$f.new"; read -rs T && printf 'GH_PROJECT_TOKEN=%s\n' "$T" >> "$f.new" && mv "$f.new" "$f"; unset T)
 ```
 
 Restart with `.devcontainer/start.sh`, then delete the old token on GitHub. The
@@ -141,9 +126,9 @@ Rust is installed through a pinned, checksummed rustup. The toolchain lives in
 `/usr/local/rustup` and its proxies in `/usr/local/cargo/bin`, both root-owned, so
 adding a component means changing the `Dockerfile` and rebuilding. `vscode` keeps its
 own `~/.cargo` for the registry cache. To bump Rust, change `RUST_VERSION` in the
-`Dockerfile`, the `rust` tag in `registry/Dockerfile`, `rust-version` in the root
-`Cargo.toml` and the Rust tests in the structure test together.
-`rust-version-check.sh` fails CI if the first three differ.
+`Dockerfile`, the `rust` tags in `registry/Dockerfile` and `family-app/Dockerfile`,
+`rust-version` in the root `Cargo.toml` and the Rust tests in the structure test
+together. `rust-version-check.sh` fails CI if the first four differ.
 
 The pinned `cargo-deny` checks workspace dependencies. `cargo-llvm-cov` runs CI's
 coverage check locally; `AGENTS.md`, "Running the checks", has the command.
@@ -195,6 +180,8 @@ itself, using a throwaway Claude config volume so your login is never touched.
 
 CI (`.github/workflows/devcontainer-ci.yml`) runs the container-structure test, the
 smoke test and every tracked `*.bats` file on every push to `main` and every PR.
+CI's Rust jobs also run in this image: the workspace tests, coverage, cargo fmt,
+clippy and the complexity check. A change to the image's toolchain changes CI too.
 
 `token-file-check.bats` tests the token-file mode check in `start.sh` with dummy
 files in temp dirs (including symlinks). It needs no Docker: run it with
@@ -202,4 +189,5 @@ files in temp dirs (including symlinks). It needs no Docker: run it with
 tracked `*.bats` file, automatically.
 
 Besides that, `start.bats`, `post-start.bats` and `entrypoint.bats` test the
-scripts here, and `.lefthook/placeholder.bats` the hook helper, with shimmed commands.
+scripts here, `.lefthook/placeholder.bats` the hook helper, and
+`.claude/hooks/session-start.bats` the SessionStart hook, with shimmed commands.

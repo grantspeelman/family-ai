@@ -45,6 +45,6 @@ Keep the job to one concept, small enough for one PR. If the request needs "and"
 
 ## Rules
 
-- Read only from GitHub. Never post, edit, label or change project fields.
+- Read only from GitHub. Never post, edit or label.
 - Write only your scratch file. Do not change the repo.
 - Be concise. The issue body is public: follow the public-repo rule in `AGENTS.md`.

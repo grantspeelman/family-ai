@@ -8,3 +8,7 @@
 .devcontainer/.env
 app/.dart_tool
 app/build
+# Local agent worktrees and factory scratch files: copies of the repo that
+# registry/Dockerfile, which copies the whole context, does not need.
+.claude/worktrees
+.factory-tmp

@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "extraKnownMarketplaces": {
+    "gps-skills": {
+      "source": {
+        "source": "github",
+        "repo": "grantspeelman/skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "gps-skills@gps-skills": true
+  }
+}

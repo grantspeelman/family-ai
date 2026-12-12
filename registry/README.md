@@ -63,6 +63,27 @@ curl -s -H 'Content-Type: application/json' \
 # {"data":{"accountStatus":{"id":"1","status":"READY","address":"http://127.0.0.2:18080"}}}
 ```
 
+## CORS
+
+A browser app on another origin, such as the Flutter app in `app/`, can call `/graphql` only if its origin is listed in `REGISTRY_ALLOWED_ORIGINS`, a comma-separated list such as `http://localhost:5000,https://app.example.com`. Each entry must match the browser's `Origin` header exactly: scheme, host and port, with no trailing slash. Blank entries, entries with characters a header cannot hold, and `*` are skipped. Allowing any origin with `*` is not supported.
+
+CORS comes from `tower-http`'s `CorsLayer`, on the `/graphql` route only.
+
+| Request | Response |
+| --- | --- |
+| `OPTIONS /graphql` preflight from a listed origin | `200` with an empty body, `Access-Control-Allow-Origin` set to that origin, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` and `Access-Control-Max-Age: 600`. |
+| `OPTIONS /graphql` from an unlisted origin, or with no `Origin` | `200` with an empty body and no `Access-Control-Allow-Origin`, so the browser does not send the real request. It may still carry `Access-Control-Allow-Methods`, `-Headers` and `Max-Age`, which are harmless without `Allow-Origin`. The request never reaches the GraphQL API. |
+| Any other `/graphql` request from a listed origin | The normal response, plus `Access-Control-Allow-Origin` set to that origin. |
+| Any other `/graphql` request from an unlisted origin, or with no `Origin` | The normal response with no `Access-Control-*` headers, so the browser withholds it. |
+| Any other path | No CORS headers. |
+
+While the variable is set, every `/graphql` response carries `Vary: origin, access-control-request-method, access-control-request-headers`. With it unset or blank, or when every entry is skipped (for example `*` alone), the registry sends no CORS headers at all, and `OPTIONS /graphql` gets `405`.
+
+```sh
+REGISTRY_DB_PATH=target/registry.db REGISTRY_ALLOWED_ORIGINS=http://localhost:5000 \
+  cargo run -p registry
+```
+
 ## Provisioning
 
 `createAccount` stores the account as `PROVISIONING` and returns. A background task then calls the Fly API: create the app, create the volume, then create the Machine with that volume mounted at `/data`.
@@ -136,5 +157,7 @@ Build from the repo root, because the Cargo workspace files live there:
 docker build -f registry/Dockerfile -t family-ai-registry .
 docker run --rm -p 127.0.0.1:8080:8080 family-ai-registry
 ```
+
+The image is for production only: the build stage compiles the registry with the Rust image named in the Dockerfile, and the final stage holds only the binary on `debian:trixie-slim`. A new workspace crate needs no change to the Dockerfile. Its `members` stage copies every directory that holds a `Cargo.toml`, so cargo can load the whole workspace, and the Dockerfile's header explains how.
 
 The image listens on `0.0.0.0:8080` inside the container and runs as UID 10001. It sets `REGISTRY_DB_PATH=/data/registry.db`, and `/data` is owned by UID 10001. There is no volume, so the database is lost with the container unless you mount one at `/data`.
