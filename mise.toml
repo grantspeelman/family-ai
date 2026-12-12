@@ -20,6 +20,9 @@
 #   sqlite, build-essential and pkg-config: install them with the OS package manager.
 # - Flutter on Linux arm64: Flutter publishes no Linux arm64 SDK archive.
 
+# The mise version that .claude/hooks/session-start.sh installs.
+min_version = "2026.12.7"
+
 [settings]
 lockfile = true
 lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"]
@@ -29,8 +32,9 @@ lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"]
 FLUTTER_SUPPRESS_ANALYTICS = "true"
 
 [tools]
-# Flutter SDK. mise's registry installs it from Google's storage with the
-# checksums in Flutter's published release manifest.
+# Flutter SDK. The name resolves to the registry's http:flutter backend, as
+# mise.lock records: it installs from Google's storage with the checksums in
+# Flutter's published release manifest.
 flutter = "3.47.9"
 
 [tools."http:gh"]
@@ -87,7 +91,8 @@ version = "7.28.0"
 url = "https://github.com/pmd/pmd/releases/download/pmd_releases%2F{{ version }}/pmd-dist-{{ version }}-bin.zip"
 
 # Java runtime for PMD: the Eclipse Temurin 25 LTS JRE from Adoptium's GitHub
-# releases. mise's java backend reads its version list from a host that cloud
+# releases. It differs on purpose from the dev container, which uses Ubuntu's
+# default-jre-headless and has no Java version pin to match. mise's java backend reads its version list from a host that cloud
 # sessions cannot reach, so this uses the http backend too.
 [tools."http:temurin-jre"]
 version = "25.0.5.1+2"

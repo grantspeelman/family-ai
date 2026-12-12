@@ -44,9 +44,9 @@ family-ai is being built the careful way round: guardrails first, house second. 
 
 The dev container is still the main dev environment. To get the same tools without it, use [mise](https://mise.jdx.dev). `mise.toml` pins the tools and `mise.lock` pins their downloads and checksums.
 
-1. Install mise: see [Getting started](https://mise.jdx.dev/getting-started.html).
-2. From the repo root, run `mise install`.
-3. Run `lefthook install` to set up the git hooks.
+1. Install mise and activate it in your shell, so its tools are on `PATH`: see [Getting started](https://mise.jdx.dev/getting-started.html).
+2. From the repo root, run `mise trust` (first use only), then `mise install`.
+3. Run `lefthook install` to set up the git hooks. The hooks call `lefthook` and the tools it runs, so they need mise's tools on `PATH` when you commit; an activated shell or mise's shims directory on `PATH` covers that.
 
 Rust is not installed by mise. Install [rustup](https://rustup.rs), then run `rustup toolchain install` from the repo root. rustup reads the pinned toolchain from `rust-toolchain.toml`.
 

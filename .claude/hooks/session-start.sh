@@ -52,12 +52,18 @@ export MISE_LOCKED=1
 mise trust --quiet "$PWD/mise.toml"
 # bats comes from GitHub's archive of its tag, which cloud sessions may not be able
 # to download. Install the other tools strictly, then try bats on its own. If bats
-# fails, disable it for the session so `mise exec` does not keep retrying it.
+# fails, whether the download is blocked or its checksum does not match mise.lock,
+# the hook only warns and installs nothing for it, and disables it for the session
+# so `mise exec` does not keep retrying it.
+bats_disable_line="export MISE_DISABLE_TOOLS=http:bats"
+bats_installed=true
 env_lines=()
 MISE_DISABLE_TOOLS=http:bats mise install --quiet
 if ! mise install --quiet http:bats; then
   echo "session-start: bats was not installed; the .lefthook/*.bats tests need it" >&2
-  env_lines+=("export MISE_DISABLE_TOOLS=http:bats")
+  bats_installed=false
+  export MISE_DISABLE_TOOLS=http:bats
+  env_lines+=("$bats_disable_line")
 fi
 
 mise_shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
@@ -66,10 +72,19 @@ export PATH="$mise_shims:$PATH"
 # Later Bash commands in this session read CLAUDE_ENV_FILE. Add each line once.
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   touch "$CLAUDE_ENV_FILE"
+  if [ "$bats_installed" = true ] && grep -qxF "$bats_disable_line" "$CLAUDE_ENV_FILE"; then
+    # bats installed after an earlier run disabled it: drop the stale line.
+    stale_tmp="$(mktemp)"
+    grep -vxF "$bats_disable_line" "$CLAUDE_ENV_FILE" >"$stale_tmp" || true
+    cat "$stale_tmp" >"$CLAUDE_ENV_FILE"
+    rm -f "$stale_tmp"
+  fi
   env_lines+=("export PATH=\"$mise_shims:$bin_dir:\$PATH\"" "export MISE_LOCKED=1")
   for line in "${env_lines[@]}"; do
     grep -qxF "$line" "$CLAUDE_ENV_FILE" || printf '%s\n' "$line" >>"$CLAUDE_ENV_FILE"
   done
+else
+  echo "session-start: CLAUDE_ENV_FILE is not set; mise tools are not added to PATH for later commands" >&2
 fi
 
 lefthook install
