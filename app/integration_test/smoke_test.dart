@@ -5,10 +5,10 @@ import 'package:integration_test/integration_test.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('the app starts and shows the placeholder text', (tester) async {
+  testWidgets('the app starts and shows the account form', (tester) async {
     app.main();
     await tester.pumpAndSettle();
 
-    expect(find.text('family-ai is coming soon'), findsOneWidget);
+    expect(find.text("Create your family's account"), findsOneWidget);
   });
 }
