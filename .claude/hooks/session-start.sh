@@ -2,9 +2,13 @@
 # SessionStart hook for Claude Code on the web.
 # Sets up a cloud session with the same tools as the dev container:
 # - installs a pinned, checksum-checked mise into ~/.local/bin;
-# - installs the tools pinned in mise.toml, from the URLs and checksums in mise.lock;
+# - installs the tools pinned in mise.toml, from the URLs and checksums in mise.lock,
+#   except bats;
+# - installs bats from a git checkout of its release tag, checked against a pinned
+#   commit, because cloud sessions cannot download GitHub's archive of the tag;
 # - installs the Rust toolchain that rust-toolchain.toml names, through rustup;
-# - puts mise's tools on PATH for later commands, through CLAUDE_ENV_FILE;
+# - puts the tools' bin directories and bats on PATH for later commands, and sets
+#   mise.toml's [env] variables, through CLAUDE_ENV_FILE;
 # - installs the lefthook git hooks;
 # - fetches crates and builds the workspace, tests included, so cargo test starts
 #   from a warm cache;
@@ -23,6 +27,12 @@ cd "${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 MISE_VERSION=2026.12.7
 MISE_SHA256_X64=76af7c63ab8c198f9a3e071839b6b3d1b68697d39e99b9af7d3b3c103abefc1d
 MISE_SHA256_ARM64=c62afb6a98df20fb9c874c69df6deea0e22390a47e3f5360c1a8977741307740
+
+# bats-core, installed from git (see below). Keep BATS_VERSION in step with
+# http:bats in mise.toml. BATS_COMMIT is the commit the v${BATS_VERSION} tag points
+# to (the tag is annotated, so this is the peeled commit, not the tag object).
+BATS_VERSION=1.14.0
+BATS_COMMIT=eb7f42f8d608ac693d7a4b67474f6714ea68cfc5
 
 bin_dir="$HOME/.local/bin"
 mise_bin="$bin_dir/mise"
@@ -50,36 +60,58 @@ fi
 # checked against the lockfile's checksum.
 export MISE_LOCKED=1
 mise trust --quiet "$PWD/mise.toml"
-# bats comes from GitHub's archive of its tag, which cloud sessions may not be able
-# to download. Install the other tools strictly, then try bats on its own. If bats
-# fails, whether the download is blocked or its checksum does not match mise.lock,
-# the hook only warns and installs nothing for it, and disables it for the session
-# so `mise exec` does not keep retrying it.
-bats_disable_line="export MISE_DISABLE_TOOLS=http:bats"
-bats_installed=true
-env_lines=()
-MISE_DISABLE_TOOLS=http:bats mise install --quiet
-if ! mise install --quiet http:bats; then
-  echo "session-start: bats was not installed; the .lefthook/*.bats tests need it" >&2
-  bats_installed=false
-  export MISE_DISABLE_TOOLS=http:bats
-  env_lines+=("$bats_disable_line")
+# bats is pinned in mise.toml as http:bats, an archive of its tag that GitHub
+# serves cloud sessions a 403 for. Leave it out of mise here, in this hook and in
+# later commands, and install it from a git checkout of the tag instead.
+export MISE_DISABLE_TOOLS=http:bats
+mise install --quiet
+
+if ! bats --version 2>/dev/null | grep -qx "Bats ${BATS_VERSION}"; then
+  bats_prefix="${XDG_DATA_HOME:-$HOME/.local/share}/bats-core/${BATS_VERSION}"
+  bats_src="$(mktemp -d)"
+  trap 'rm -rf "$bats_src"' EXIT
+  git clone --quiet --depth 1 --branch "v${BATS_VERSION}" \
+    https://github.com/bats-core/bats-core.git "$bats_src"
+  # The integrity check: the checkout must be the pinned commit, so a moved tag
+  # or a tampered clone fails the hook instead of installing.
+  bats_head="$(git -C "$bats_src" rev-parse HEAD)"
+  if [ "$bats_head" != "$BATS_COMMIT" ]; then
+    echo "session-start: bats v${BATS_VERSION} is at $bats_head, expected $BATS_COMMIT" >&2
+    exit 1
+  fi
+  rm -rf "$bats_prefix"
+  "$bats_src/install.sh" "$bats_prefix" >/dev/null
+  ln -sfn "$bats_prefix/bin/bats" "$bin_dir/bats"
+  rm -rf "$bats_src"
+  trap - EXIT
+  bats --version
 fi
 
-mise_shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
-export PATH="$mise_shims:$PATH"
+# Put each tool's own bin directory on PATH, as the dev container's /usr/local/bin
+# does. mise's shims would only work inside this repo, and the .lefthook/*.bats
+# tests run lefthook and its tools in temporary repos elsewhere.
+mise_paths="$(mise bin-paths | paste -sd: -)"
+export PATH="$mise_paths:$PATH"
+# mise.toml's [env] variables, such as FLUTTER_SUPPRESS_ANALYTICS, for this hook
+# and later commands. Shims would have set them; bin directories do not.
+mise_env_lines=()
+while IFS= read -r line; do
+  mise_env_lines+=("$line")
+done < <(mise env -s bash | grep -v '^export PATH=')
+for line in "${mise_env_lines[@]}"; do
+  eval "$line"
+done
 
-# Later Bash commands in this session read CLAUDE_ENV_FILE. Add each line once.
+# Later Bash commands in this session read CLAUDE_ENV_FILE. Add each line once:
+# PATH, the locked and bats settings above, and mise.toml's [env] variables.
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   touch "$CLAUDE_ENV_FILE"
-  if [ "$bats_installed" = true ] && grep -qxF "$bats_disable_line" "$CLAUDE_ENV_FILE"; then
-    # bats installed after an earlier run disabled it: drop the stale line.
-    stale_tmp="$(mktemp)"
-    grep -vxF "$bats_disable_line" "$CLAUDE_ENV_FILE" >"$stale_tmp" || true
-    cat "$stale_tmp" >"$CLAUDE_ENV_FILE"
-    rm -f "$stale_tmp"
-  fi
-  env_lines+=("export PATH=\"$mise_shims:$bin_dir:\$PATH\"" "export MISE_LOCKED=1")
+  env_lines=(
+    "export PATH=\"$mise_paths:$bin_dir:\$PATH\""
+    "export MISE_LOCKED=1"
+    "export MISE_DISABLE_TOOLS=http:bats"
+  )
+  env_lines+=("${mise_env_lines[@]}")
   for line in "${env_lines[@]}"; do
     grep -qxF "$line" "$CLAUDE_ENV_FILE" || printf '%s\n' "$line" >>"$CLAUDE_ENV_FILE"
   done
