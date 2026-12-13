@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SessionStart hook for Claude Code on the web.
 # Sets up a cloud session with the same tools as the dev container:
+# - installs the gps-skills Claude Code plugin that settings.json enables, since
+#   cloud sessions do not install enabled plugins; a failure there only warns;
 # - installs a pinned, checksum-checked mise into ~/.local/bin;
 # - installs the tools pinned in mise.toml, from the URLs and checksums in mise.lock,
 #   except bats;
@@ -22,6 +24,19 @@ if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
 fi
 
 cd "${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+
+# Cloud sessions don't install the plugins that settings.json enables, so install
+# gps-skills here, first, so a later failure cannot skip it. User scope keeps the
+# committed project settings unchanged, and --marketplace adds the marketplace
+# first when it is missing. Rerunning it is a no-op once the plugin is installed.
+# stdin is closed so the CLI cannot read the hook's input, and its progress goes
+# to stderr because a SessionStart hook's stdout is added to the session context.
+if command -v claude >/dev/null 2>&1; then
+  claude plugin install gps-skills --marketplace grantspeelman/skills --scope user </dev/null >&2 \
+    || echo "session-start: gps-skills plugin not installed" >&2
+else
+  echo "session-start: claude CLI not found; gps-skills plugin not installed" >&2
+fi
 
 # mise itself. The checksums are those in the release's SHASUMS256.txt.
 MISE_VERSION=2026.12.7
