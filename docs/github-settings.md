@@ -80,7 +80,7 @@ A push protection block means nothing reached GitHub, so it is not a leak. Remov
 
 ## Dependabot alerts and security updates
 
-The owner enables these two repo settings. Alerts report known dependency advisories. Security updates open PRs to fix them. Those PRs require review and a passing `ci` check, with no auto-merge. Version updates use `.github/dependabot.yml` and need no repo setting. See [docs/conventions.md](conventions.md#dependency-updates-dependabot).
+The owner enables these two repo settings. Alerts report known dependency advisories. Security updates open PRs to fix them. Those PRs need a passing `ci` check. `/factory dependabot` reviews them and merges patch and minor updates like version updates; a major update of a direct dependency goes to a human. Version updates use `.github/dependabot.yml` and need no repo setting. See [docs/conventions.md](conventions.md#dependency-updates-dependabot).
 
 Availability, checked 2026-10-14 against GitHub's pages:
 
