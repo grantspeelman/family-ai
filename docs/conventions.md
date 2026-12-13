@@ -87,7 +87,17 @@ Repo settings for fork PRs are the owner's to apply: see [docs/github-settings.m
 
 ## Dependency updates (Dependabot)
 
-`.github/dependabot.yml` opens a weekly PR (Mondays, UTC) for each ecosystem that exists today. Nothing is auto-merged: every update is a normal PR, reviewed, and it must pass the `ci` gate like any other.
+`.github/dependabot.yml` opens a weekly PR (Mondays, UTC) for each ecosystem that exists today. Every update must pass the `ci` gate like any other PR.
+
+**Cooldown.** Every entry sets `cooldown: default-days: 7`, so Dependabot proposes a version only once it has been out for 7 days. A bad release is often yanked within that time. GitHub's [options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown-) (checked 2026-12-13) says `default-days` works for all four ecosystems here and that cooldown applies only to version updates: security updates are not delayed.
+
+**Review and merge.** `/factory dependabot` (see `.claude/skills/factory/SKILL.md`) runs daily. For each Dependabot PR it:
+
+- checks the PR and every commit on it come from Dependabot; anything else goes to a human unreviewed;
+- has an agent review what upstream actually changed: the diff between the old and new published crate or pub package, or between the old and new pinned action commit;
+- merges patch and minor updates, in every ecosystem, when that review passes, the approver agrees, `ci` is green on the reviewed commit, and the PR only edits the files Dependabot updates.
+
+Majors are reviewed but always go to a human (label `needs-human`), as does anything that fails a step. A grouped PR with any major counts as major. Docker bumps have no source to review: the review only checks the image and tag, and relies on CI building and testing the image.
 
 | Ecosystem | Directory | What it updates | Open PR limit |
 | --- | --- | --- | --- |
@@ -98,7 +108,7 @@ Repo settings for fork PRs are the owner's to apply: see [docs/github-settings.m
 | `cargo` | `/` | Crates in the root `Cargo.toml` workspace and `Cargo.lock` | 5 |
 | `pub` | `/app` | Dart packages in `app/pubspec.yaml` and `app/pubspec.lock` | 5 |
 
-**New ecosystem rule.** A PR that introduces a new package ecosystem (a front end's package manager, for example) adds that ecosystem's entry to `.github/dependabot.yml` in the same PR, with the same weekly schedule and an open-PR limit. Otherwise its dependencies go stale unnoticed. Reviewers check for it. The same applies to anything else the entries above do not read, none of which exists today: a Dockerfile in a directory that has no `docker` entry above (each directory needs its own `docker` entry), local composite actions under `.github/actions/` (the `github-actions` entry at `/` does not cover them), a compose file with an `image:` line (the `docker` ecosystem does not read compose files; add a `docker-compose` entry), and devcontainer features or images in `devcontainer.json` (add a `devcontainers` entry). A PR adding any of these adds the matching entry in the same PR.
+**New ecosystem rule.** A PR that introduces a new package ecosystem (a front end's package manager, for example) adds that ecosystem's entry to `.github/dependabot.yml` in the same PR, with the same weekly schedule, an open-PR limit and the 7-day cooldown. Otherwise its dependencies go stale unnoticed. Its files also go in the allowed list of `.claude/skills/factory/dependabot-paths.sh`, or its updates always go to a human. Reviewers check for it. The same applies to anything else the entries above do not read, none of which exists today: a Dockerfile in a directory that has no `docker` entry above (each directory needs its own `docker` entry), local composite actions under `.github/actions/` (the `github-actions` entry at `/` does not cover them), a compose file with an `image:` line (the `docker` ecosystem does not read compose files; add a `docker-compose` entry), and devcontainer features or images in `devcontainer.json` (add a `devcontainers` entry). A PR adding any of these adds the matching entry in the same PR.
 
 **How it fits this repo's conventions**
 

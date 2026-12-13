@@ -1,7 +1,10 @@
 # Dependabot version updates. Every update arrives as a PR that must pass the `ci`
-# gate and be reviewed; nothing is auto-merged. See docs/conventions.md, "Dependency
-# updates (Dependabot)", for what is and is not covered, and the rule that a PR
-# adding a new ecosystem adds its entry here in the same PR.
+# gate. `/factory dependabot` reviews what upstream changed and merges patch and
+# minor updates when that review passes and `ci` is green; majors and anything
+# else go to a human. Each entry waits 7 days after a release before proposing it
+# (`cooldown`); security updates skip the wait. See docs/conventions.md,
+# "Dependency updates (Dependabot)", for what is and is not covered, and the rule
+# that a PR adding a new ecosystem adds its entry here in the same PR.
 version: 2
 updates:
   # Actions in .github/workflows/. Dependabot reads `uses: owner/action@<sha> # vX.Y.Z`
@@ -12,6 +15,8 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
 
@@ -23,6 +28,8 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "devcontainer"
 
@@ -37,6 +44,8 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "registry"
     ignore:
@@ -53,6 +62,8 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "family-app"
     ignore:
@@ -67,6 +78,8 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "app"
 
@@ -78,5 +91,7 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "cargo"
