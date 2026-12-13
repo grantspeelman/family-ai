@@ -19,6 +19,7 @@ use diesel::{
     Connection, QueryableByName, RunQueryDsl, SqliteConnection, sql_query,
     sql_types::{BigInt, Text},
 };
+use family_app::cors::ALLOWED_ORIGINS_VAR;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_family-app");
@@ -45,14 +46,22 @@ fn free_addr() -> String {
 /// `START_TIMEOUT` passes; `Running` then kills the child as the panic unwinds.
 /// Returns the running app and the log.
 fn start(data_dir: &Path, addr: &str) -> (Running, String) {
-    let mut running = Running(
-        Command::new(BIN)
-            .env("FAMILY_APP_DATA_DIR", data_dir)
-            .env("FAMILY_APP_ADDR", addr)
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+    start_with_origins(data_dir, addr, None)
+}
+
+/// [`start`], with `FAMILY_APP_ALLOWED_ORIGINS` set to `origins`, or unset
+/// for `None` even if the test run's own environment sets it.
+fn start_with_origins(data_dir: &Path, addr: &str, origins: Option<&str>) -> (Running, String) {
+    let mut command = Command::new(BIN);
+    command
+        .env("FAMILY_APP_DATA_DIR", data_dir)
+        .env("FAMILY_APP_ADDR", addr)
+        .env_remove(ALLOWED_ORIGINS_VAR)
+        .stderr(Stdio::piped());
+    if let Some(origins) = origins {
+        command.env(ALLOWED_ORIGINS_VAR, origins);
+    }
+    let mut running = Running(command.spawn().unwrap());
     let deadline = Instant::now() + START_TIMEOUT;
     let chunks = read_in_background(running.0.stderr.take().unwrap());
     let mut log = Vec::new();
@@ -274,4 +283,47 @@ fn empty_data_dir_is_treated_as_unset() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("FAMILY_APP_DATA_DIR"), "stderr: {stderr}");
+}
+
+/// A browser's preflight for `POST /notes` from `origin`, over the socket.
+fn preflight_notes(addr: &str, origin: &str) -> String {
+    request(
+        addr,
+        &format!(
+            "OPTIONS /notes HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             Origin: {origin}\r\nAccess-Control-Request-Method: POST\r\n\
+             Access-Control-Request-Headers: content-type\r\n\r\n"
+        ),
+    )
+}
+
+#[test]
+fn the_allowed_origins_variable_turns_on_cors_for_the_notes_routes() {
+    let dir = TempDir::new("cors-on");
+    let addr = free_addr();
+    let (child, _) = start_with_origins(dir.path(), &addr, Some("http://localhost:5000"));
+    let response = preflight_notes(&addr, "http://localhost:5000").to_ascii_lowercase();
+    drop(child);
+
+    assert!(response.starts_with("http/1.1 200"), "response: {response}");
+    assert!(
+        response.contains("access-control-allow-origin: http://localhost:5000\r\n"),
+        "response: {response}"
+    );
+}
+
+#[test]
+fn without_the_variable_the_binary_sends_no_cors_headers() {
+    let dir = TempDir::new("cors-off");
+    let addr = free_addr();
+    let (child, log) = start(dir.path(), &addr);
+    let response = preflight_notes(&addr, "http://localhost:5000").to_ascii_lowercase();
+    drop(child);
+
+    assert!(log.contains(ALLOWED_ORIGINS_VAR), "stderr: {log}");
+    assert!(response.starts_with("http/1.1 405"), "response: {response}");
+    assert!(
+        !response.contains("access-control-"),
+        "response: {response}"
+    );
 }

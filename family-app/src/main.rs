@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use family_app::cors::{ALLOWED_ORIGINS_VAR, AllowedOrigins};
 use tokio::{net::TcpListener, signal};
 
 const DEFAULT_ADDR: &str = "127.0.0.1:8080";
@@ -25,6 +26,10 @@ async fn main() {
         "family-app: database {}",
         Path::new(&data_dir).join(family_app::db::DB_FILE).display()
     );
+    let allowed_origins = AllowedOrigins::from_lookup(|name| std::env::var_os(name));
+    if allowed_origins.is_empty() {
+        eprintln!("family-app: no CORS; set {ALLOWED_ORIGINS_VAR} to allow a browser app");
+    }
     let addr = std::env::var("FAMILY_APP_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_string());
     let listener = match TcpListener::bind(&addr).await {
         Ok(listener) => listener,
@@ -34,7 +39,7 @@ async fn main() {
         }
     };
     eprintln!("family-app: listening on {addr}");
-    if let Err(err) = axum::serve(listener, family_app::app(db))
+    if let Err(err) = axum::serve(listener, family_app::app_with_cors(db, allowed_origins))
         .with_graceful_shutdown(shutdown())
         .await
     {

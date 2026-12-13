@@ -3,6 +3,7 @@ import 'package:family_ai_app/registry_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fake_family_app.dart';
 import 'fake_registry_client.dart';
 
 const email = Key('email');
@@ -14,6 +15,7 @@ Future<FakeRegistryClient> pumpApp(WidgetTester tester) async {
   await tester.pumpWidget(
     FamilyAiApp(
       client: client,
+      familyAppHttp: FakeFamilyApp().client,
       pollInterval: const Duration(seconds: 1),
       pollTimeout: const Duration(seconds: 10),
     ),

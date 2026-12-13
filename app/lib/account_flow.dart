@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'account_form.dart';
+import 'family_app_client.dart';
 import 'registry_client.dart';
 import 'waiting_view.dart';
 
@@ -12,11 +13,13 @@ class AccountFlow extends StatefulWidget {
   const AccountFlow({
     super.key,
     required this.client,
+    required this.connectFamilyApp,
     required this.pollInterval,
     required this.pollTimeout,
   });
 
   final RegistryClient client;
+  final FamilyAppClient Function(String address) connectFamilyApp;
   final Duration pollInterval;
   final Duration pollTimeout;
 
@@ -56,6 +59,7 @@ class _AccountFlowState extends State<AccountFlow> {
                     key: ValueKey(accountId),
                     client: widget.client,
                     accountId: accountId,
+                    connectFamilyApp: widget.connectFamilyApp,
                     pollInterval: widget.pollInterval,
                     pollTimeout: widget.pollTimeout,
                     onStartOver: () => setState(() => _accountId = null),
