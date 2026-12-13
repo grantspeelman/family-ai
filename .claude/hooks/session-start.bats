@@ -39,6 +39,7 @@ setup() {
     fake rustup RUSTUP_STATUS
     fake lefthook LEFTHOOK_STATUS
     fake flutter FLUTTER_STATUS
+    fake claude CLAUDE_STATUS
     # curl always fails, so nothing reaches the network.
     printf '#!/bin/bash\necho "$PWD curl $*" >> "$CALLS"\nexit 1\n' > "$FAKES/curl"
     chmod +x "$FAKES/curl"
@@ -95,7 +96,7 @@ EOF
     export PATH="$FAKES:/usr/bin:/bin"
     unset CLAUDE_CODE_REMOTE CLAUDE_PROJECT_DIR CLAUDE_ENV_FILE XDG_DATA_HOME MISE_DATA_DIR \
         MISE_LOCKED MISE_DISABLE_TOOLS CARGO_STATUS RUSTUP_STATUS LEFTHOOK_STATUS \
-        FLUTTER_STATUS MISE_INSTALL_STATUS FAKE_MISE_VERSION FAKE_MISE_ENV FAKE_GIT_HEAD
+        FLUTTER_STATUS CLAUDE_STATUS MISE_INSTALL_STATUS FAKE_MISE_VERSION FAKE_MISE_ENV FAKE_GIT_HEAD
 }
 
 # The calls whose command (second field) is $1, without the directory.
@@ -216,6 +217,31 @@ install_fake_bats() {
     [ "$status" -eq 0 ]
     [[ "$output" != *"bats not installed"* ]]
     [ -z "$(calls_of git)" ]
+}
+
+@test "installs the gps-skills plugin at user scope, before mise" {
+    CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ "$(calls_of claude)" = \
+        "claude plugin install gps-skills --marketplace grantspeelman/skills --scope user" ]
+    [ "$(awk '{ print $2 }' "$CALLS" | grep -m 1 -xE 'claude|mise')" = claude ]
+}
+
+@test "a failing plugin install only warns, and setup continues" {
+    CLAUDE_STATUS=1 CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" \
+        run --separate-stderr "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"session-start: gps-skills plugin not installed"* ]]
+    [ "$(calls_of cargo | tail -n 1)" = "cargo build --workspace --all-targets --locked" ]
+}
+
+@test "no claude CLI on PATH: warns, skips the plugin, and setup continues" {
+    rm "$FAKES/claude"
+    CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" run --separate-stderr "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"session-start: claude CLI not found"* ]]
+    [ -z "$(calls_of claude)" ]
+    [ "$(calls_of cargo | tail -n 1)" = "cargo build --workspace --all-targets --locked" ]
 }
 
 @test "setup steps run in order: lefthook, rustup, cargo, flutter" {
