@@ -260,7 +260,7 @@ install_fake_bats() {
 }
 
 @test "mise [env] values are quoted so the env file reproduces them" {
-    value="$(printf "a b 'c'\nd")"
+    value="$(printf 'a b '\''c'\'' $HOME `x`\nd')"
     FAKE_MISE_ENV="$(jq -cn --arg v "$value" '{WEIRD: $v, PATH: "/no"}')"
     export FAKE_MISE_ENV
     env_file="$BATS_TEST_TMPDIR/env"
@@ -280,6 +280,14 @@ install_fake_bats() {
     [ "${lines[1]}" = "export KEEP=1" ]
     [ "${lines[2]}" = "# >>> session-start.sh" ]
     [ "${lines[-1]}" = "# <<< session-start.sh" ]
+    # A rerun replaces only the hook's own block and still keeps the orphan lines.
+    CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" CLAUDE_ENV_FILE="$env_file" run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    mapfile -t lines < "$env_file"
+    [ "${lines[0]}" = "# >>> session-start.sh" ]
+    [ "${lines[1]}" = "export KEEP=1" ]
+    [ "$(grep -cx '# >>> session-start.sh' "$env_file")" -eq 2 ]
+    [ "$(grep -cx '# <<< session-start.sh' "$env_file")" -eq 1 ]
 }
 
 @test "CLAUDE_ENV_FILE unset: warns that PATH is not set for later commands" {

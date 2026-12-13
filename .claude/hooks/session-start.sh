@@ -126,7 +126,7 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   trap 'rm -f "$env_tmp"' EXIT
   # Drop a start-to-end block; keep an unterminated start marker and what follows.
   awk '
-    $0 == "# >>> session-start.sh" && !held { held = 1; buf = $0 "\n"; next }
+    $0 == "# >>> session-start.sh" { if (held) printf "%s", buf; held = 1; buf = $0 "\n"; next }
     held && $0 == "# <<< session-start.sh" { held = 0; buf = ""; next }
     held { buf = buf $0 "\n"; next }
     { print }
