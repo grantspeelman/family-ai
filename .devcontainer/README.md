@@ -70,7 +70,9 @@ access tokens):
 - Permissions: Metadata (read), Contents (read and write), Pull requests (read
   and write), Issues (read and write; `/factory` keeps its state on issues),
   Actions (read), Checks (read), Commit statuses (read). Add Workflows (read and
-  write) only when agents must edit workflow files.
+  write) only when agents must edit workflow files. It also lets
+  `/factory dependabot` merge github-actions bumps; without it, those go to
+  needs-human.
 - Do not grant Administration, Secrets, Environments, Pages or Webhooks.
 
 **Store it** without putting it in shell history (the prompt hides what you

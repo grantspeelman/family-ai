@@ -93,11 +93,13 @@ Repo settings for fork PRs are the owner's to apply: see [docs/github-settings.m
 
 **Review and merge.** `/factory dependabot` (see `.claude/skills/factory/SKILL.md`) runs daily. For each Dependabot PR it:
 
-- checks the PR and every commit on it come from Dependabot; anything else goes to a human unreviewed;
+- checks the PR comes from Dependabot on a `dependabot/` branch of this repo; if not, it skips the PR without touching it and lists it in the run's report;
+- checks every commit on it is a Dependabot commit made by GitHub; if not, the PR goes to a human (label `needs-human`) unreviewed;
+- checks the PR changes only versions, checksums, pins and the lockfile entries they need;
 - has an agent review what upstream actually changed: the diff between the old and new published crate or pub package, or between the old and new pinned action commit;
 - merges patch and minor updates, in every ecosystem, when that review passes, the approver agrees, `ci` is green on the reviewed commit, and the PR only edits the files Dependabot updates.
 
-Majors are reviewed but always go to a human (label `needs-human`), as does anything that fails a step. A grouped PR with any major counts as major. Docker bumps have no source to review: the review only checks the image and tag, and relies on CI building and testing the image.
+Majors are reviewed but always go to a human (label `needs-human`), as does anything that fails a step. A grouped PR with any major counts as major. Docker bumps have no source to review: the review only checks the image and tag, and relies on CI building and testing the image. GitHub merges a github-actions bump only if the factory's token has Workflows write; without it, those PRs go to a human after review.
 
 | Ecosystem | Directory | What it updates | Open PR limit |
 | --- | --- | --- | --- |
