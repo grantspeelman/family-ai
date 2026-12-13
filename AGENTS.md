@@ -22,6 +22,15 @@ A sub-agent who did not implement the changes must review them. Address all revi
 
 Keep pull request titles and descriptions simple and high level. Add a Mermaid diagram where it helps explain the change.
 
+## Writing agent and skill instructions
+
+Write the outcome, the rules and what isn't obvious, not how to do it. If you worked something out without much effort, a capable agent will too, so leave it out. Don't name commands, flags, tools or URLs: they go stale, and naming them stops the agent from using a better way when one appears. Keep:
+
+- goals and the standard for done;
+- hard rules and security boundaries, as conditions that must hold;
+- hard-won gotchas, as one-line facts;
+- the contracts between agents (headings, verdict lines, file paths, labels, the repo's own gate scripts), exactly.
+
 ## Software factory
 
 `/factory` (`.claude/skills/factory/SKILL.md`) takes a feature through spec, build, reviews and approval to a merged PR. These are standing decisions. Change them only with the owner's agreement.
