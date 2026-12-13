@@ -4,9 +4,9 @@ The repo owner applies these settings in GitHub. A PR cannot apply them. This pa
 
 ## Require the CI gate before merging to `main`
 
-The workflow `.github/workflows/devcontainer-ci.yml` ends with a job named `ci`. It succeeds only if every job in its `needs:` list succeeds. Require `ci` and code scanning's `CodeQL` check in branch protection, and no other check. Add each CI job to its `needs:` list to include it in the gate. The `ci` job uses `if: always()` so it runs even if a dependency fails. Without it, GitHub could skip `ci` and treat the skipped required check as passing.
+The workflow `.github/workflows/devcontainer-ci.yml` ends with a job named `ci`. It succeeds only if every job in its `needs:` list succeeds. Require `ci` and code scanning's `CodeQL` check in the `main` ruleset, and no other check. Add each CI job to its `needs:` list to include it in the gate. The `ci` job uses `if: always()` so it runs even if a dependency fails. Without it, GitHub could skip `ci` and treat the skipped required check as passing.
 
-The check name `ci` appears in GitHub's search box after the workflow first runs on a PR or on `main`. Open or merge the PR that adds it and let it run before following these steps.
+The check names `ci` and `CodeQL` appear in GitHub's search box only after each has run once on a PR or on `main`. Let both run before following these steps, so both can be picked in step 5.
 
 1. Repository **Settings**, then **Rules**, then **Rulesets**. Use a ruleset, not classic branch protection: `/factory dependabot` reads the base branch's rulesets and can't see classic protection, so every Dependabot PR would go to needs-human.
 2. **New branch ruleset** targeting the default branch.
@@ -18,7 +18,7 @@ The check name `ci` appears in GitHub's search box after the workflow first runs
 
 To confirm, check that a failing PR has a blocked merge button and a passing PR can merge.
 
-When adding a workflow job, add it to `ci`'s `needs:` list. Branch protection stays the same.
+When adding a workflow job, add it to `ci`'s `needs:` list. The `main` ruleset stays the same.
 
 ## Require approval for workflows from outside contributors
 
