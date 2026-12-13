@@ -3,6 +3,7 @@ import 'package:family_ai_app/registry_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fake_family_app.dart';
 import 'fake_registry_client.dart';
 
 const interval = Duration(seconds: 1);
@@ -20,8 +21,18 @@ Future<FakeRegistryClient> submitAndWait(
 }) async {
   final client = FakeRegistryClient()..createReturns('7');
   queue?.call(client);
+  // These tests stop at the ready state; test/handoff_test.dart covers what
+  // the app then does with the family app.
+  final familyApp = FakeFamilyApp()
+    ..note(1, 'hello', '2026-01-31 09:30:00', status: 201)
+    ..note(1, 'hello', '2026-01-31 09:30:00');
   await tester.pumpWidget(
-    FamilyAiApp(client: client, pollInterval: interval, pollTimeout: timeout),
+    FamilyAiApp(
+      client: client,
+      familyAppHttp: familyApp.client,
+      pollInterval: interval,
+      pollTimeout: timeout,
+    ),
   );
   await tester.enterText(find.byKey(const Key('email')), 'ana@example.com');
   await tester.enterText(find.byKey(const Key('familyName')), 'Silva');
@@ -52,7 +63,7 @@ void main() {
     await tester.pump(interval);
     expect(find.text(ready), findsOneWidget);
     expect(find.text('http://[fdaa::3]:8080'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text(waiting), findsNothing);
 
     await tester.pump(interval * 10);
     expect(client.statusCalls, hasLength(3), reason: 'polling stops');

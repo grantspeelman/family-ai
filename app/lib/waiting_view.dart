@@ -2,17 +2,22 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'family_app_client.dart';
 import 'registry_client.dart';
+import 'round_trip_view.dart';
 
 enum _Phase { waiting, ready, failed, timedOut }
 
 /// Polls `accountStatus` for [accountId] every [pollInterval] until the
 /// account is ready or failed, or [pollTimeout] passes, and shows the result.
+/// Once ready, it hands off to the family app at the address the registry
+/// returned, with no further registry calls.
 class WaitingView extends StatefulWidget {
   const WaitingView({
     super.key,
     required this.client,
     required this.accountId,
+    required this.connectFamilyApp,
     required this.pollInterval,
     required this.pollTimeout,
     required this.onStartOver,
@@ -20,6 +25,9 @@ class WaitingView extends StatefulWidget {
 
   final RegistryClient client;
   final String accountId;
+
+  /// Makes the client that talks straight to the family app.
+  final FamilyAppClient Function(String address) connectFamilyApp;
   final Duration pollInterval;
   final Duration pollTimeout;
 
@@ -121,6 +129,13 @@ class _WaitingViewState extends State<WaitingView> {
         if (address != null) ...[
           const SizedBox(height: 8),
           SelectableText(address),
+          const SizedBox(height: 24),
+          RoundTripView(address: address, connect: widget.connectFamilyApp),
+        ] else ...[
+          const SizedBox(height: 8),
+          const Text("The registry did not say where your family's app is."),
+          const SizedBox(height: 24),
+          startOver,
         ],
       ],
       _Phase.failed => [
