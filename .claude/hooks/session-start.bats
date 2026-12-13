@@ -1,26 +1,32 @@
 #!/usr/bin/env bats
 # Tests session-start.sh with fake commands that log their working directory,
 # arguments and the mise settings they see. PATH holds only the fakes and the
-# system directories, and HOME is a temp dir with a fake mise already at the
-# pinned version, so the hook downloads nothing. Needs no Docker, no network and
-# no Rust toolchain, and writes only under BATS_TEST_TMPDIR.
+# system directories, HOME and TMPDIR are temp dirs, and a fake mise is already
+# at the pinned version, so the hook downloads nothing. Needs no Docker, no
+# network and no Rust toolchain, and writes only under BATS_TEST_TMPDIR.
 
 # The fakes' code is written in single quotes on purpose: it expands when they run.
 # shellcheck disable=SC2016
+
+bats_require_minimum_version 1.5.0
 
 setup() {
     SCRIPT="$BATS_TEST_DIRNAME/session-start.sh"
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     MISE_VERSION="$(sed -nE 's/^MISE_VERSION=(.+)$/\1/p' "$SCRIPT")"
     BATS_VERSION_PIN="$(sed -nE 's/^BATS_VERSION=(.+)$/\1/p' "$SCRIPT")"
+    BATS_COMMIT_PIN="$(sed -nE 's/^BATS_COMMIT=(.+)$/\1/p' "$SCRIPT")"
     FAKES="$BATS_TEST_TMPDIR/fakes"
     TOOLBIN="$BATS_TEST_TMPDIR/toolbin"
     CALLS="$BATS_TEST_TMPDIR/calls"
     PROJECT="$BATS_TEST_TMPDIR/project"
     export HOME="$BATS_TEST_TMPDIR/home"
-    mkdir -p "$FAKES" "$TOOLBIN" "$PROJECT/app" "$HOME/.local/bin"
+    BATS_PREFIX="$HOME/.local/share/bats-core/$BATS_VERSION_PIN"
+    # The hook's mktemp calls write here, not to /tmp.
+    export TMPDIR="$BATS_TEST_TMPDIR/tmp"
+    mkdir -p "$FAKES" "$TOOLBIN" "$PROJECT/app" "$HOME/.local/bin" "$TMPDIR"
     : > "$CALLS"
-    export CALLS TOOLBIN MISE_VERSION
+    export CALLS TOOLBIN MISE_VERSION BATS_VERSION_PIN
 
     # A fake that logs "<dir> <name> <args>" and exits with <NAME>_STATUS (default 0).
     fake() {
@@ -33,10 +39,36 @@ setup() {
     fake rustup RUSTUP_STATUS
     fake lefthook LEFTHOOK_STATUS
     fake flutter FLUTTER_STATUS
-    # git and curl fail, so nothing reaches the network.
-    printf '#!/bin/bash\necho "$PWD git $*" >> "$CALLS"\nexit 1\n' > "$FAKES/git"
+    # curl always fails, so nothing reaches the network.
     printf '#!/bin/bash\necho "$PWD curl $*" >> "$CALLS"\nexit 1\n' > "$FAKES/curl"
-    chmod +x "$FAKES/git" "$FAKES/curl"
+    chmod +x "$FAKES/curl"
+
+    # git never touches the network. init, fetch and checkout succeed, and
+    # checkout writes an install.sh that installs a fake bats. rev-parse HEAD
+    # prints FAKE_GIT_HEAD and fails when it is unset, so by default the bats
+    # install fails.
+    cat > "$FAKES/git" <<'EOF'
+#!/bin/bash
+echo "$PWD git $*" >> "$CALLS"
+dir=.
+if [ "$1" = -C ]; then dir="$2"; shift 2; fi
+case "$1" in
+  init | fetch) ;;
+  checkout)
+    cat > "$dir/install.sh" <<INSTALL
+#!/bin/bash
+mkdir -p "\$1/bin"
+printf '#!/bin/bash\necho "Bats $BATS_VERSION_PIN"\n' > "\$1/bin/bats"
+chmod +x "\$1/bin/bats"
+INSTALL
+    chmod +x "$dir/install.sh" ;;
+  rev-parse)
+    [ -n "${FAKE_GIT_HEAD:-}" ] || exit 1
+    echo "$FAKE_GIT_HEAD" ;;
+  *) echo "fake git: unexpected $*" >&2; exit 2 ;;
+esac
+EOF
+    chmod +x "$FAKES/git"
 
     # mise at the pinned version, so the hook skips the download.
     cat > "$HOME/.local/bin/mise" <<'EOF'
@@ -48,16 +80,22 @@ case "$1" in
     echo "$PWD mise $* MISE_LOCKED=${MISE_LOCKED:-} MISE_DISABLE_TOOLS=${MISE_DISABLE_TOOLS:-}" >> "$CALLS"
     exit "${MISE_INSTALL_STATUS:-0}" ;;
   bin-paths) echo "$TOOLBIN" ;;
-  env) echo '{"FLUTTER_SUPPRESS_ANALYTICS":"true","PATH":"/should/not/appear"}' ;;
+  env)
+    if [ -n "${FAKE_MISE_ENV:-}" ]; then
+      printf '%s\n' "$FAKE_MISE_ENV"
+    else
+      echo '{"FLUTTER_SUPPRESS_ANALYTICS":"true","PATH":"/should/not/appear"}'
+    fi ;;
   *) echo "fake mise: unexpected $*" >&2; exit 2 ;;
 esac
 EOF
     chmod +x "$HOME/.local/bin/mise"
+    cp "$HOME/.local/bin/mise" "$BATS_TEST_TMPDIR/mise.orig"
 
     export PATH="$FAKES:/usr/bin:/bin"
     unset CLAUDE_CODE_REMOTE CLAUDE_PROJECT_DIR CLAUDE_ENV_FILE XDG_DATA_HOME MISE_DATA_DIR \
         MISE_LOCKED MISE_DISABLE_TOOLS CARGO_STATUS RUSTUP_STATUS LEFTHOOK_STATUS \
-        FLUTTER_STATUS MISE_INSTALL_STATUS FAKE_MISE_VERSION
+        FLUTTER_STATUS MISE_INSTALL_STATUS FAKE_MISE_VERSION FAKE_MISE_ENV FAKE_GIT_HEAD
 }
 
 # The calls whose command (second field) is $1, without the directory.
@@ -67,11 +105,10 @@ calls_of() {
 
 # Installs a fake bats the way the hook would, so the hook skips its install.
 install_fake_bats() {
-    local prefix="$HOME/.local/share/bats-core/$BATS_VERSION_PIN"
-    mkdir -p "$prefix/bin"
-    printf '#!/bin/bash\necho "Bats %s"\n' "$BATS_VERSION_PIN" > "$prefix/bin/bats"
-    chmod +x "$prefix/bin/bats"
-    ln -s "$prefix/bin/bats" "$HOME/.local/bin/bats"
+    mkdir -p "$BATS_PREFIX/bin"
+    printf '#!/bin/bash\necho "Bats %s"\n' "$BATS_VERSION_PIN" > "$BATS_PREFIX/bin/bats"
+    chmod +x "$BATS_PREFIX/bin/bats"
+    ln -s "$BATS_PREFIX/bin/bats" "$HOME/.local/bin/bats"
 }
 
 @test "CLAUDE_CODE_REMOTE unset: exit 0 and nothing is called" {
@@ -110,7 +147,7 @@ install_fake_bats() {
     CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" run "$SCRIPT"
     [ "$status" -eq 0 ]
     [ -z "$(calls_of curl)" ]
-    [ "$(cat "$HOME/.local/bin/mise" | head -n 1)" = "#!/bin/bash" ]
+    cmp "$HOME/.local/bin/mise" "$BATS_TEST_TMPDIR/mise.orig"
 }
 
 @test "a different mise version: the hook downloads the pinned one (fake curl fails)" {
@@ -118,6 +155,11 @@ install_fake_bats() {
     [ "$status" -ne 0 ]
     [[ "$(calls_of curl)" == *"/jdx/mise/releases/download/"* ]]
     [ -z "$(calls_of cargo)" ]
+    # The failed download leaves no temp file, and the existing mise as it was.
+    shopt -s nullglob
+    leftovers=("$HOME"/.local/bin/.mise.*)
+    [ "${#leftovers[@]}" -eq 0 ]
+    cmp "$HOME/.local/bin/mise" "$BATS_TEST_TMPDIR/mise.orig"
 }
 
 @test "mise install runs locked, with bats left out" {
@@ -139,9 +181,32 @@ install_fake_bats() {
     CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" run "$SCRIPT"
     [ "$status" -eq 0 ]
     [[ "$output" == *"session-start: bats not installed"* ]]
-    [ -n "$(calls_of git)" ]
+    first_git="$(calls_of git | head -n 1)"
+    [[ "$first_git" == "git -C $TMPDIR/"*" init -q" ]]
     [ ! -e "$HOME/.local/bin/bats" ]
     [ ! -e "$HOME/.local/share/bats-core" ]
+    [ "$(calls_of cargo | tail -n 1)" = "cargo build --workspace --all-targets --locked" ]
+}
+
+@test "bats checkout at the pinned commit: installs and links bats" {
+    FAKE_GIT_HEAD="$BATS_COMMIT_PIN" CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" \
+        run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"bats not installed"* ]]
+    calls_of git | grep -qxE \
+        "git -C [^ ]+ fetch -q --depth 1 https://github.com/bats-core/bats-core.git $BATS_COMMIT_PIN"
+    [ "$(readlink "$HOME/.local/bin/bats")" = "$BATS_PREFIX/bin/bats" ]
+    [ "$("$HOME/.local/bin/bats" --version)" = "Bats $BATS_VERSION_PIN" ]
+}
+
+@test "bats checkout at another commit: warns, installs nothing, setup continues" {
+    FAKE_GIT_HEAD=1111111111111111111111111111111111111111 CLAUDE_CODE_REMOTE=true \
+        CLAUDE_PROJECT_DIR="$PROJECT" run --separate-stderr "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"session-start: bats not installed"* ]]
+    [[ "$stderr" == *"expected $BATS_COMMIT_PIN"* ]]
+    [ ! -e "$HOME/.local/bin/bats" ]
+    [ ! -e "$BATS_PREFIX" ]
     [ "$(calls_of cargo | tail -n 1)" = "cargo build --workspace --all-targets --locked" ]
 }
 
@@ -187,11 +252,34 @@ install_fake_bats() {
     [ "${lines[0]}" = "export BEFORE=1" ]
     [ "${lines[1]}" = "export AFTER=2" ]
     [ "${lines[2]}" = "# >>> session-start.sh" ]
-    [ "${lines[3]}" = "export PATH=$TOOLBIN:$HOME/.local/bin:\"\$PATH\"" ]
+    [ "${lines[3]}" = "$(printf 'export PATH=%q:"$PATH"' "$TOOLBIN:$HOME/.local/bin")" ]
     [ "${lines[4]}" = "export MISE_LOCKED=1" ]
     [ "${lines[5]}" = "export MISE_DISABLE_TOOLS=http:bats" ]
     [ "${lines[6]}" = "export FLUTTER_SUPPRESS_ANALYTICS=true" ]
     [ "${lines[7]}" = "# <<< session-start.sh" ]
+}
+
+@test "mise [env] values are quoted so the env file reproduces them" {
+    value="$(printf "a b 'c'\nd")"
+    FAKE_MISE_ENV="$(jq -cn --arg v "$value" '{WEIRD: $v, PATH: "/no"}')"
+    export FAKE_MISE_ENV
+    env_file="$BATS_TEST_TMPDIR/env"
+    CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" CLAUDE_ENV_FILE="$env_file" run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    got="$(env -i /bin/bash -c '. "$1"; printf "%s" "$WEIRD"' _ "$env_file")"
+    [ "$got" = "$value" ]
+}
+
+@test "an unterminated start marker and the lines after it are kept" {
+    env_file="$BATS_TEST_TMPDIR/env"
+    printf '# >>> session-start.sh\nexport KEEP=1\n' > "$env_file"
+    CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$PROJECT" CLAUDE_ENV_FILE="$env_file" run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    mapfile -t lines < "$env_file"
+    [ "${lines[0]}" = "# >>> session-start.sh" ]
+    [ "${lines[1]}" = "export KEEP=1" ]
+    [ "${lines[2]}" = "# >>> session-start.sh" ]
+    [ "${lines[-1]}" = "# <<< session-start.sh" ]
 }
 
 @test "CLAUDE_ENV_FILE unset: warns that PATH is not set for later commands" {
