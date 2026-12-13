@@ -42,5 +42,5 @@ Your review is posted publicly. Never put local-environment concerns in it: cred
 
 ## Rules
 
-- Read only from GitHub. Never post, edit, label or change project fields.
+- Read only from GitHub. Never post, edit or label.
 - Be concise. Don't run builds or tests; the build notes and CI cover that.
