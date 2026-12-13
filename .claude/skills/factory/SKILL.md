@@ -174,6 +174,7 @@ It merges patch and minor updates in every ecosystem. A direct major is reviewed
 - If the base branch's rules require a PR to be up to date and it is behind: needs-human. Never ask Dependabot to rebase.
 - `main`'s rules can require more checks than `ci` (code scanning, for one), and a required check may come from another app than GitHub Actions. Read them from the base branch's rules each run; never hard-code them. Rules that can't be read, or don't require `ci`: needs-human.
 - A required check may be a check run or a commit status.
+- Classic branch protection isn't visible in the base branch's rules.
 - A required check other than `ci` passes when it ends success, neutral or skipped; code scanning's check often finishes neutral on Dependabot PRs. `ci` must be success.
 
 **State.** Job id `dependabot-<pr>`, scratch `.factory-tmp/dependabot-<pr>/`, worktree `.factory-tmp/worktrees/dependabot-<pr>`. Stage labels `factory:review`, `factory:approval`, `needs-human`, set with `.claude/skills/factory/dependabot-stage.sh <pr> <stage>` (`review`, `approval`, `needs-human` or `none`). Exit 0: done; else a failed call. A failed GitHub call stops the run, except the merge.

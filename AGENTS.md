@@ -86,4 +86,4 @@ Use the value of `COVERAGE_FLOOR` in the `coverage` job of `.github/workflows/de
 
 CI runs every test and lint job, including checks the hook does not cover.
 
-The `ci` job in `.github/workflows/devcontainer-ci.yml` is the single check intended to be required before merge. When a PR adds a CI job, add it to `ci`'s `needs:`. See [docs/github-settings.md](docs/github-settings.md) for owner setup.
+The `ci` job in `.github/workflows/devcontainer-ci.yml` is the single required CI job; the owner also requires code scanning's `CodeQL` check (see [docs/github-settings.md](docs/github-settings.md)). When a PR adds a CI job, add it to `ci`'s `needs:`. See [docs/github-settings.md](docs/github-settings.md) for owner setup.

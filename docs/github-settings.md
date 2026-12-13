@@ -8,13 +8,13 @@ The workflow `.github/workflows/devcontainer-ci.yml` ends with a job named `ci`.
 
 The check name `ci` appears in GitHub's search box after the workflow first runs on a PR or on `main`. Open or merge the PR that adds it and let it run before following these steps.
 
-1. Repository **Settings**, then **Branches** (classic branch protection) or **Rules**, then **Rulesets**. Use one of the two, not both.
-2. Add a rule for `main`: **Add branch protection rule** (classic) or **New branch ruleset** targeting the default branch (ruleset).
-3. Require a pull request before merging (classic: tick **Require a pull request before merging**; ruleset: enable **Require a pull request before merging**).
-4. Require status checks to pass before merging (classic: tick **Require status checks to pass before merging**; ruleset: enable **Require status checks to pass**). Leave **Require branches to be up to date before merging** off: `/factory dependabot` never asks Dependabot to rebase, so its PRs could not merge otherwise.
-5. In the status check search, add `ci` with the **GitHub Actions** source, and `CodeQL`, code scanning's check. Don't add the `Analyze (...)` checks: CodeQL default setup doesn't run them on Dependabot PRs.
-6. To apply the rule to admins too, tick **Do not allow bypassing the above settings** in classic branch protection or leave the bypass list empty in a ruleset. This is optional; the owner decides.
-7. Save the classic rule, or set the ruleset's enforcement to **Active** and create it.
+1. Repository **Settings**, then **Rules**, then **Rulesets**. Use a ruleset, not classic branch protection: `/factory dependabot` reads the base branch's rulesets and can't see classic protection, so every Dependabot PR would go to needs-human.
+2. **New branch ruleset** targeting the default branch.
+3. Enable **Require a pull request before merging**.
+4. Enable **Require status checks to pass**. Leave **Require branches to be up to date before merging** off. The trade-off: the Dependabot lane never asks for a rebase, so with it on a behind PR would go to a human; with it off, any PR can merge onto a newer `main` without CI re-running against it.
+5. In the status check search, add `ci` with the **GitHub Actions** source, and `CodeQL`, code scanning's check, with the **GitHub Advanced Security** source (code scanning's app). Don't add the `Analyze (...)` checks: CodeQL default setup doesn't run them on Dependabot PRs.
+6. To apply the rule to admins too, leave the ruleset's bypass list empty. This is optional; the owner decides.
+7. Set the ruleset's enforcement to **Active** and create it.
 
 To confirm, check that a failing PR has a blocked merge button and a passing PR can merge.
 
