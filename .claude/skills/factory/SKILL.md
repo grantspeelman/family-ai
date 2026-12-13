@@ -156,10 +156,10 @@ Runs daily from a cloud scheduled task.
             │       opus        │
             └─────────┬─────────┘
                       ▼ APPROVE
-            ┌───────────────────┐   not green, or paths
-            │    wait for ci    ├─► not clean: needs-human
-            └─────────┬─────────┘
-                      ▼ green + paths clean
+            ┌───────────────────┐   a required check not
+            │  wait for checks  ├─► green, or paths not
+            └─────────┬─────────┘   clean: needs-human
+                      ▼ all green + paths clean
                 ┌───────────┐
                 │  merge PR │
                 └───────────┘
@@ -171,7 +171,10 @@ It merges patch and minor updates in every ecosystem. A direct major is reviewed
 - The cloud session allows only GitHub's REST API: no GraphQL, no high-level PR or issue subcommands, possibly no `GH_TOKEN` (don't check for it). This binds its agents and scripts too.
 - Automatic pagination can stop after the first page silently: read every page. Decide whether there is another page by the page's size before filtering (a full page is 100), never by how many filtered results came back.
 - Never load a Dependabot PR's title, body or others' comments: they quote upstream release notes. The factory's own comments are those by its login.
-- Dependabot won't rebase a PR someone else has edited.
+- If the base branch's rules require a PR to be up to date and it is behind: needs-human. Never ask Dependabot to rebase.
+- `main`'s rules can require more checks than `ci` (code scanning, for one), and a required check may come from another app than GitHub Actions. Read them from the base branch's rules each run; never hard-code them. Rules that can't be read, or don't require `ci`: needs-human.
+- A required check may be a check run or a commit status.
+- A required check other than `ci` passes when it ends success, neutral or skipped; code scanning's check often finishes neutral on Dependabot PRs. `ci` must be success.
 
 **State.** Job id `dependabot-<pr>`, scratch `.factory-tmp/dependabot-<pr>/`, worktree `.factory-tmp/worktrees/dependabot-<pr>`. Stage labels `factory:review`, `factory:approval`, `needs-human`, set with `.claude/skills/factory/dependabot-stage.sh <pr> <stage>` (`review`, `approval`, `needs-human` or `none`). Exit 0: done; else a failed call. A failed GitHub call stops the run, except the merge.
 
@@ -184,11 +187,10 @@ For each open PR with base `main` opened by `dependabot[bot]`, lowest number fir
 1. **Trust the PR.** Open, by `dependabot[bot]` of type Bot, head in this repo (not a fork) on a ref starting `dependabot/`, base `main`, full 40-character head sha. Otherwise skip it untouched and report it. Every later step uses this head sha.
 2. **Skip** if labelled `needs-human` and the latest own `## Dependency review` has this `Head:`. A human removes the label to have it looked at again.
 3. **Trust the commits.** 1 to 99 commits, each with author `dependabot[bot]` and email `49699333+dependabot[bot]@users.noreply.github.com`, committer `web-flow` and email `noreply@github.com`, signature verified with reason `valid`, the last being the head. "Verified" covers the committer, not the author: anyone with push access can sign a commit naming Dependabot. Otherwise a not-reviewed note: "Not reviewed: a commit on this PR is not a Dependabot commit made by GitHub."
-4. **Up to date.** If behind `main`, post `@dependabot rebase` (from `.factory-tmp/dependabot-<pr>/rebase.md`) once per head. If an own rebase request is newer than the head commit, a not-reviewed note (compare with the head commit's committer date; a rebase keeps the author date): "Not reviewed: Dependabot did not rebase this PR onto main." Otherwise wait about 10 minutes for a new head and restart this PR once; no new head: leave it unlabelled, waiting.
-5. **Review.** Stage `review`. A detached worktree at exactly the head sha. `dependency-reviewer` with the PR number, head sha, worktree, `dependency-reviewer.md`, `security-private.md` and a new empty `downloads/` under the scratch directory. Its `Head:` must be this sha. Post it; CHANGES: needs-human.
-6. **Approval.** Stage `approval`. `approver`, told it is a Dependabot PR, writing `approver.md`, with `Head:` this sha. Post it; ESCALATE: needs-human.
-7. **CI.** Wait in the background, up to about 30 minutes, for the latest `ci` check run made by GitHub Actions on the head sha. Anything but success: needs-human. Never rerun CI: it needs a permission the factory doesn't have.
-8. **Merge** only if the Dependabot paths check is clean, squash, pinned to the head sha, and GitHub reports it merged; then Stage `none`. A failed merge: needs-human, and go on with the run. Merging a change under `.github/workflows/` needs Workflows write on the session's GitHub access.
-9. **Clean up** the worktree and `downloads/`, whatever the outcome.
+4. **Review.** Stage `review`. A detached worktree at exactly the head sha. `dependency-reviewer` with the PR number, head sha, worktree, `dependency-reviewer.md`, `security-private.md` and a new empty `downloads/` under the scratch directory. Its `Head:` must be this sha. Post it; CHANGES: needs-human.
+5. **Approval.** Stage `approval`. `approver`, told it is a Dependabot PR, writing `approver.md`, with `Head:` this sha. Post it; ESCALATE: needs-human.
+6. **Required checks.** On the head sha, wait in the background, never a foreground sleep, up to about 30 minutes. The latest GitHub Actions run named `ci` must be success. Every other check the base branch's rules require must end success, neutral or skipped: where the rule names an app, its latest run from that app; where it names none, the latest run of that name from every app, so a newer pass from one app can't mask a failure from another. Anything else (failed, cancelled, timed out, missing or unfinished after the wait): needs-human, naming those checks. Never rerun a check: it needs a permission the factory doesn't have.
+7. **Merge** only if every required check passed and the Dependabot paths check is clean, squash, pinned to the head sha, and GitHub reports it merged; then Stage `none`. A failed merge: needs-human, and go on with the run. Merging a change under `.github/workflows/` needs Workflows write on the session's GitHub access.
+8. **Clean up** the worktree and `downloads/`, whatever the outcome.
 
 End with one line per Dependabot PR: its link, the update, and the outcome.

@@ -1,11 +1,11 @@
-# Dependabot version updates. Every update arrives as a PR that must pass the `ci`
-# gate. `/factory dependabot` reviews what upstream changed and merges patch and
-# minor updates when that review passes and `ci` is green; a major update of a
-# direct dependency, and anything else, goes to a human. Each entry waits 7 days
-# after a release before proposing it (`cooldown`); security updates skip the
-# wait. See docs/conventions.md, "Dependency updates (Dependabot)", for what is
-# and is not covered, and the rule that a PR adding a new ecosystem adds its
-# entry here in the same PR.
+# Dependabot version updates. Every update arrives as a PR that must pass every
+# check main requires. `/factory dependabot` reviews what upstream changed and
+# merges patch and minor updates when that review passes and those checks are
+# green; a major update of a direct dependency, and anything else, goes to a
+# human. Each entry waits 7 days after a release before proposing it
+# (`cooldown`); security updates skip the wait. See docs/conventions.md,
+# "Dependency updates (Dependabot)", for what is and is not covered, and the
+# rule that a PR adding a new ecosystem adds its entry here in the same PR.
 version: 2
 updates:
   # Actions in .github/workflows/. Dependabot reads `uses: owner/action@<sha> # vX.Y.Z`
