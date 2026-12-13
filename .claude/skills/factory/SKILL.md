@@ -105,11 +105,11 @@ Each agent gets the job id, issue number, round (builder and reviewers), the abs
 4. **Build round.** Check the round limit, Stage = build. Round 1 spawns `builder` (named `builder-<job-id>`); later rounds resume it with the reason (reviews, PR number and failing checks, or a rework note), or spawn a new one if that fails. Post `## Build · round N` and push. Round 1 opens the PR against `main` if there is none: a short body with what it does, the acceptance criteria and their status, the review depth, `Closes #<n>`, ending `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 5. **Review.** Stage = review. The four reviewers together; post each, WAIT FOR ALL. Any CHANGES: step 4.
 6. **Approval.** Stage = approval. With the worktree's `main` current, `approver`; post the decision.
-7. **Required checks** (Rules). Watch modes spin while no checks exist.
+7. **Required checks** (Rules). Watch modes spin while no checks exist. Act on the first failed required check without waiting for the rest: pushing reruns them all. A failure takes precedence over cancelled or missing checks.
    - All pass and APPROVE: merge (Rules), Stage = none, make sure the issue is closed as completed, remove the worktree and both branches.
    - All pass and ESCALATE: needs-human, keeping the worktree; say what to read closely.
-   - Any required check failed, `ci` or another (code scanning alerts, for one): step 4 with the failing check names, as a new round under the round limit.
-   - Otherwise (cancelled, timed out, `ci` skipped, unreadable rules, or a required check missing or unfinished after the wait): needs-human, naming those checks. The user reruns or fixes them, then `/factory approve <job-id>`.
+   - Any required check failed, `ci` or another (code scanning, for one): step 4 with the failing check names, as a new round under the round limit, but only if the builder can see what the check found (its logs, or for code scanning the findings on its check run; the token can't read code scanning alerts directly). If it can't: needs-human, naming the check.
+   - Otherwise (cancelled, timed out, `ci` skipped, rules that can't be read or don't require `ci`, or a required check missing or unfinished after the wait): needs-human, naming those checks. The user reruns the checks or fixes what is outside the branch (rules, settings), then `/factory approve <job-id>`; a code change goes through `/factory rework`.
 
 ## Commands
 
@@ -162,9 +162,9 @@ Runs daily from a cloud scheduled task.
             └─────────┬─────────┘
                       ▼ APPROVE
             ┌───────────────────┐   a required check not
-            │  wait for checks  ├─► green, or paths not
+            │  wait for checks  ├─► passing, or paths not
             └─────────┬─────────┘   clean: needs-human
-                      ▼ all green + paths clean
+                      ▼ all pass + paths clean
                 ┌───────────┐
                 │  merge PR │
                 └───────────┘
