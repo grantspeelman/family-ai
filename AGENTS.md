@@ -52,8 +52,10 @@ Write the outcome, the rules and what isn't obvious, not how to do it. If you wo
 | `.devcontainer/` | The dev container. `.devcontainer/README.md` explains it. |
 | `.claude/skills/factory/` | The `/factory` skill: the orchestrator of the software factory. Its `SKILL.md` has the loop and the commands; its scripts are the stage changes and the allowed-paths checks, each with a Dependabot version. |
 | `.claude/agents/` | The factory's subagents, one file per loop step. |
-| `.claude/hooks/`, `.claude/settings.json` | The SessionStart hook for Claude Code on the web, and the settings that register it. It fetches crates and builds the workspace. It does nothing outside a cloud session. |
+| `.claude/hooks/`, `.claude/settings.json` | The SessionStart hook for Claude Code on the web, and the settings that register it. It installs the mise tools, fetches crates and builds the workspace. It does nothing outside a cloud session. |
 | `.env.example` | Names of host environment variables the container reads, without values. Real `.env` files are gitignored and never committed. |
+| `mise.toml`, `mise.lock` | Dev tool pins for [mise](https://mise.jdx.dev), and the lockfile with their download URLs and checksums. Keep the versions in step with `.devcontainer/Dockerfile`. |
+| `rust-toolchain.toml` | The Rust toolchain that rustup installs for this repo. |
 | `lefthook.yml` | Git hook configuration for secret scans and changed-files checks before each commit. |
 | `.lefthook/` | Helper scripts the hook calls and tests of the hook. |
 | `.github/workflows/` | CI workflows. Follow the [workflow safety rules](docs/conventions.md#workflow-safety). `.github/dependabot.yml` configures Dependabot version updates. |

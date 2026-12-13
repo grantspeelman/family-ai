@@ -1,0 +1,110 @@
+# Dev tools for family-ai, installed and pinned by mise (https://mise.jdx.dev).
+# Run `mise install` from the repo root. mise.lock records each tool's download URL
+# and SHA-256 for Linux and macOS on x64 and arm64; update it with
+# `mise lock` after changing a version here.
+#
+# Keep these versions in step with the ARG *_VERSION pins in .devcontainer/Dockerfile
+# until the dev container installs its tools through mise.
+#
+# Tools use mise's http backend with the upstream release URLs, rather than the
+# aqua or github backends. Those backends read release data from the GitHub API
+# when locking or installing, which Claude Code cloud sessions cannot reach for
+# third-party repos; plain release downloads work everywhere. Where upstream
+# publishes checksums, checksum_url points at them and `mise lock` records those.
+#
+# Not covered here:
+# - Rust: rust-toolchain.toml pins it, and rustup reads that file in any shell,
+#   with or without mise. mise's rust backend would set RUSTUP_TOOLCHAIN, which
+#   outranks rust-toolchain.toml, so Rust is left to rustup to keep one pin.
+# - Chrome and chromedriver for Flutter's web tests, and system packages such as
+#   sqlite, build-essential and pkg-config: install them with the OS package manager.
+# - Flutter on Linux arm64: Flutter publishes no Linux arm64 SDK archive.
+
+# The mise version that .claude/hooks/session-start.sh installs.
+min_version = "2026.12.7"
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"]
+
+[env]
+# As in the dev container: keep Flutter from sending analytics.
+FLUTTER_SUPPRESS_ANALYTICS = "true"
+
+[tools]
+# Flutter SDK. The name resolves to the registry's http:flutter backend, as
+# mise.lock records: it installs from Google's storage with the checksums in
+# Flutter's published release manifest.
+flutter = "3.47.9"
+
+[tools."http:gh"]
+version = "2.102.0"
+url = "https://github.com/cli/cli/releases/download/v{{ version }}/gh_{{ version }}_macOS_{{ arch(x64='amd64') }}.zip"
+checksum_url = "https://github.com/cli/cli/releases/download/v{{ version }}/gh_{{ version }}_checksums.txt"
+
+# gh ships .tar.gz for Linux and .zip for macOS.
+[tools."http:gh".platforms]
+linux-x64 = { url = "https://github.com/cli/cli/releases/download/v{{ version }}/gh_{{ version }}_linux_amd64.tar.gz" }
+linux-arm64 = { url = "https://github.com/cli/cli/releases/download/v{{ version }}/gh_{{ version }}_linux_arm64.tar.gz" }
+
+[tools."http:gitleaks"]
+version = "8.30.1"
+url = "https://github.com/gitleaks/gitleaks/releases/download/v{{ version }}/gitleaks_{{ version }}_{{ os(macos='darwin') }}_{{ arch() }}.tar.gz"
+checksum_url = "https://github.com/gitleaks/gitleaks/releases/download/v{{ version }}/gitleaks_{{ version }}_checksums.txt"
+
+[tools."http:lefthook"]
+version = "2.1.15"
+url = "https://github.com/evilmartians/lefthook/releases/download/v{{ version }}/lefthook_{{ version }}_{{ os(linux='Linux', macos='MacOS') }}_{{ arch(x64='x86_64') }}"
+checksum_url = "https://github.com/evilmartians/lefthook/releases/download/v{{ version }}/lefthook_checksums.txt"
+bin = "lefthook"
+
+[tools."http:actionlint"]
+version = "1.7.12"
+url = "https://github.com/rhysd/actionlint/releases/download/v{{ version }}/actionlint_{{ version }}_{{ os(macos='darwin') }}_{{ arch(x64='amd64') }}.tar.gz"
+checksum_url = "https://github.com/rhysd/actionlint/releases/download/v{{ version }}/actionlint_{{ version }}_checksums.txt"
+
+# zizmor publishes no checksum files; `mise lock` records the downloads' SHA-256.
+[tools."http:zizmor"]
+version = "1.31.1"
+url = "https://github.com/zizmorcore/zizmor/releases/download/v{{ version }}/zizmor-{{ arch(x64='x86_64', arm64='aarch64') }}-{{ os(linux='unknown-linux-gnu', macos='apple-darwin') }}.tar.gz"
+
+[tools."http:cargo-deny"]
+version = "0.20.2"
+url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/{{ version }}/cargo-deny-{{ version }}-{{ arch(x64='x86_64', arm64='aarch64') }}-{{ os(linux='unknown-linux-musl', macos='apple-darwin') }}.tar.gz"
+checksum_url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/{{ version }}/cargo-deny-{{ version }}-{{ arch(x64='x86_64', arm64='aarch64') }}-{{ os(linux='unknown-linux-musl', macos='apple-darwin') }}.tar.gz.sha256"
+
+# cargo-llvm-cov publishes no checksum files; `mise lock` records the downloads' SHA-256.
+[tools."http:cargo-llvm-cov"]
+version = "0.9.1"
+url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v{{ version }}/cargo-llvm-cov-{{ arch(x64='x86_64', arm64='aarch64') }}-{{ os(linux='unknown-linux-musl', macos='apple-darwin') }}.tar.gz"
+
+# bats-core has no release assets, so this is GitHub's archive of the tag.
+# Cloud sessions cannot download that archive, so .claude/hooks/session-start.sh
+# leaves http:bats out of mise there and installs bats from a git checkout of the
+# pinned commit of that tag. Keep BATS_VERSION in that hook in step with this
+# version.
+[tools."http:bats"]
+version = "1.14.0"
+url = "https://github.com/bats-core/bats-core/archive/refs/tags/v{{ version }}.tar.gz"
+checksum = "sha256:bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177"
+
+# PMD, for its CPD duplication check. The ZIP holds Java bytecode, so one download
+# serves every platform. It runs on the Java runtime below.
+[tools."http:pmd"]
+version = "7.28.0"
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases%2F{{ version }}/pmd-dist-{{ version }}-bin.zip"
+
+# Java runtime for PMD: the Eclipse Temurin 25 LTS JRE from Adoptium's GitHub
+# releases. It differs on purpose from the dev container, which uses Ubuntu's
+# default-jre-headless and has no Java version pin to match. mise's java backend reads its version list from a host that cloud
+# sessions cannot reach, so this uses the http backend too.
+[tools."http:temurin-jre"]
+version = "25.0.5.1+2"
+url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-{{ version | replace(from='+', to='%2B') }}/OpenJDK25U-jre_{{ arch(arm64='aarch64') }}_{{ os(macos='mac') }}_hotspot_{{ version | replace(from='+', to='_') }}.tar.gz"
+checksum_url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-{{ version | replace(from='+', to='%2B') }}/OpenJDK25U-jre_{{ arch(arm64='aarch64') }}_{{ os(macos='mac') }}_hotspot_{{ version | replace(from='+', to='_') }}.tar.gz.sha256.txt"
+strip_components = 1
+
+# macOS builds keep the runtime under Contents/Home.
+[tools."http:temurin-jre".platforms]
+macos-x64 = { bin_path = "Contents/Home/bin" }
+macos-arm64 = { bin_path = "Contents/Home/bin" }
