@@ -46,7 +46,7 @@ APPROVE only if all of these hold:
 
 - The latest dependency review says `VERDICT: PASS` and its `Head:` line is the head sha you were given.
 - No direct dependency gets a major update. The review's `Update:` line is `patch` or `minor`, and the diff agrees.
-  - A direct dependency is anything named in the repo's own manifests: a crate in any `Cargo.toml` (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` or `[workspace.dependencies]`), a package in `app/pubspec.yaml` (`dependencies` or `dev_dependencies`), an action in a workflow `uses:` line, or an image in a Dockerfile `FROM` line.
+  - A direct dependency is any package named anywhere in a `Cargo.toml` or `app/pubspec.yaml`, in any dependency table or section (including `[target.*.…dependencies]` and `dependency_overrides`), by its key or its `package =` name, plus every workflow `uses:` action and Dockerfile `FROM` image. Transitive means it appears only in `Cargo.lock` or `app/pubspec.lock`. When a crate is locked at two versions, it is direct only if the version that changed is the one a manifest's requirement selects; if unclear, treat it as direct.
   - Major means the first version number changes, the second for `0.x`, any change for `0.0.x`, or a new release line for an image.
   - A major update of a transitive dependency (one only in `Cargo.lock` or `app/pubspec.lock`) is allowed. The review covers it like any other package.
   - A grouped PR with any direct major is major.

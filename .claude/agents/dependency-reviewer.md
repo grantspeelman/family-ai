@@ -45,7 +45,7 @@ Your job is to find out what upstream changed, not to trust what upstream says i
 
 ## The update type
 
-A **direct dependency** is anything named in the repo's own manifests: a crate in any `Cargo.toml` (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` or `[workspace.dependencies]`), a package in `app/pubspec.yaml` (`dependencies` or `dev_dependencies`), an action in a workflow `uses:` line, or an image in a Dockerfile `FROM` line. A **transitive dependency** appears only in `Cargo.lock` or `app/pubspec.lock`.
+A **direct dependency** is any package named anywhere in a `Cargo.toml` or `app/pubspec.yaml`, in any dependency table or section (including `[target.*.…dependencies]` and `dependency_overrides`), by its key or its `package =` name, plus every workflow `uses:` action and Dockerfile `FROM` image. Transitive means it appears only in `Cargo.lock` or `app/pubspec.lock`. When a crate is locked at two versions, it is direct only if the version that changed is the one a manifest's requirement selects; if unclear, treat it as direct.
 
 Classify the PR as `patch`, `minor` or `major` by the largest change among its direct dependencies only. Size each version change like this:
 

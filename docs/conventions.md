@@ -97,7 +97,7 @@ Repo settings for fork PRs are the owner's to apply: see [docs/github-settings.m
 - checks every commit on it is a Dependabot commit made by GitHub; if not, the PR goes to a human (label `needs-human`) unreviewed;
 - checks the PR changes only versions, checksums, pins and the lockfile entries they need;
 - has an agent review what upstream actually changed: the diff between the old and new published crate or pub package, or between the old and new pinned action commit;
-- merges patch and minor updates, in every ecosystem, when that review passes, the approver agrees, `ci` is green on the reviewed commit, and the PR only edits the files Dependabot updates.
+- merges patch and minor updates (classed by direct dependencies), in every ecosystem, when that review passes, the approver agrees, `ci` is green on the reviewed commit, and the PR only edits the files Dependabot updates.
 
 A major update of a direct dependency (one named in a `Cargo.toml`, `app/pubspec.yaml`, a workflow `uses:` line or a Dockerfile `FROM` line) is reviewed but always goes to a human (label `needs-human`), as does anything that fails a step. A grouped PR with any such major counts as major. A major update of a transitive dependency, one only in a lockfile, is reviewed like any other and may merge. Docker bumps have no source to review: the review only checks the image and tag, and relies on CI building and testing the image. GitHub merges a github-actions bump only if the GitHub access the running session uses has Workflows write: `GH_TOKEN` in the dev container, or the cloud session's GitHub access when run from a cloud scheduled task. Without it, those PRs go to a human after review.
 
