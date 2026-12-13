@@ -45,13 +45,17 @@ Your job is to find out what upstream changed, not to trust what upstream says i
 
 ## The update type
 
-Classify the PR as a whole as `patch`, `minor` or `major`, the largest across every package it updates, direct or transitive in the lockfile:
+A **direct dependency** is anything named in the repo's own manifests: a crate in any `Cargo.toml` (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` or `[workspace.dependencies]`), a package in `app/pubspec.yaml` (`dependencies` or `dev_dependencies`), an action in a workflow `uses:` line, or an image in a Dockerfile `FROM` line. A **transitive dependency** appears only in `Cargo.lock` or `app/pubspec.lock`.
+
+Classify the PR as `patch`, `minor` or `major` by the largest change among its direct dependencies only. Size each version change like this:
 
 - **major:** the first version number changes; for a `0.x` version, the second (`0.1` to `0.2`); for `0.0.x`, any change. For an action, the major of the tag. For an image, a new release line (a new Debian codename, a new Ubuntu release).
 - **minor:** the next number changes.
 - **patch:** anything smaller, or a digest-only move.
 
-If you can't tell, say `major`.
+If you can't tell whether a package is direct, treat it as direct. If you can't tell a change's size, call it major.
+
+Transitive majors don't set `Update:`, but list them on a `Transitive majors:` line (`none` if there are none), and review them in full like any other package.
 
 ## Write
 
@@ -63,6 +67,7 @@ Write your scratch file, `.factory-tmp/dependabot-<n>/dependency-reviewer.md`, a
 VERDICT: PASS
 Head: <the head sha you were given>
 Update: patch
+Transitive majors: none
 
 ### <ecosystem> <name> <old> → <new>
 

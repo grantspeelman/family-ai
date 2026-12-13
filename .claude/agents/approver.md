@@ -45,7 +45,12 @@ ESCALATE if any of these is true, because the repo's sizing rule wants a close h
 APPROVE only if all of these hold:
 
 - The latest dependency review says `VERDICT: PASS` and its `Head:` line is the head sha you were given.
-- No update is major: its `Update:` line is `patch` or `minor`, and the diff agrees. Use the reviewer's rules: the first version number, the second for `0.x`, any change for `0.0.x`, a new release line for an image. A grouped PR with any major is major. If you can't tell, it is major.
+- No direct dependency gets a major update. The review's `Update:` line is `patch` or `minor`, and the diff agrees.
+  - A direct dependency is anything named in the repo's own manifests: a crate in any `Cargo.toml` (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` or `[workspace.dependencies]`), a package in `app/pubspec.yaml` (`dependencies` or `dev_dependencies`), an action in a workflow `uses:` line, or an image in a Dockerfile `FROM` line.
+  - Major means the first version number changes, the second for `0.x`, any change for `0.0.x`, or a new release line for an image.
+  - A major update of a transitive dependency (one only in `Cargo.lock` or `app/pubspec.lock`) is allowed. The review covers it like any other package.
+  - A grouped PR with any direct major is major.
+  - If you can't tell whether a package is direct, or whether its update is major, treat it as a direct major: ESCALATE.
 - Every changed line in the diff is a version string, a checksum or `sha256`, a pinned action SHA with its `# vX.Y.Z` comment, an image tag or digest, or a lockfile entry for a package the review covers (new transitive packages included). Anything else, such as a changed script, `run:` step, `permissions:`, feature flag, or a package moved to a different registry or git source, means ESCALATE.
 - `.claude/skills/factory/dependabot-paths.sh <worktree> <head sha>` exits 1 with no output. Run it from the main checkout (the directory holding `.factory-tmp/`), not the worktree.
 

@@ -28,7 +28,7 @@ Keep pull request titles and descriptions simple and high level. Add a Mermaid d
 
 - **Auto-merge is intentional.** APPROVE, a green `ci` and a clean allowed-paths check merge with no human gate. The factory runs inside the dev container, which is the boundary for code that runs locally. Don't add a human merge gate because a scanner or reviewer suggests one. Answer such findings by pointing to this decision. Do fix any bypass of the trusted-input filter or the allowed-paths check.
 - **Least-privilege token.** The factory needs one token, `GH_TOKEN`, a fine-grained token for this repo only. It keeps its state on the repo's issues, with labels and its own comments. Prefer designs that need no new permission: for example, a cancelled `ci` goes to needs-human instead of needing Actions write. Setup is in `.devcontainer/README.md`, "GitHub token".
-- **Dependabot lane.** `/factory dependabot` reviews Dependabot PRs and auto-merges patch and minor bumps; majors go to a human. It runs daily from a Claude Code cloud scheduled task and uses `gh api` REST only.
+- **Dependabot lane.** `/factory dependabot` reviews Dependabot PRs and auto-merges patch and minor bumps; a major update of a direct dependency goes to a human. It runs daily from a Claude Code cloud scheduled task and uses `gh api` REST only.
 
 ## Where things are
 
