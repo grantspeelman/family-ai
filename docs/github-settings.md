@@ -4,21 +4,21 @@ The repo owner applies these settings in GitHub. A PR cannot apply them. This pa
 
 ## Require the CI gate before merging to `main`
 
-The workflow `.github/workflows/devcontainer-ci.yml` ends with a job named `ci`. It succeeds only if every job in its `needs:` list succeeds. Require only `ci` in branch protection, and add each job to its `needs:` list to include it in the gate. The `ci` job uses `if: always()` so it runs even if a dependency fails. Without it, GitHub could skip `ci` and treat the skipped required check as passing.
+The workflow `.github/workflows/devcontainer-ci.yml` ends with a job named `ci`. It succeeds only if every job in its `needs:` list succeeds. Require `ci` and code scanning's `CodeQL` check in the `main` ruleset, and no other check. Add each CI job to its `needs:` list to include it in the gate. The `ci` job uses `if: always()` so it runs even if a dependency fails. Without it, GitHub could skip `ci` and treat the skipped required check as passing.
 
-The check name `ci` appears in GitHub's search box after the workflow first runs on a PR or on `main`. Open or merge the PR that adds it and let it run before following these steps.
+The check names `ci` and `CodeQL` appear in GitHub's search box only after each has run once on a PR or on `main`. Let both run before following these steps, so both can be picked in step 5.
 
-1. Repository **Settings**, then **Branches** (classic branch protection) or **Rules**, then **Rulesets**. Use one of the two, not both.
-2. Add a rule for `main`: **Add branch protection rule** (classic) or **New branch ruleset** targeting the default branch (ruleset).
-3. Require a pull request before merging (classic: tick **Require a pull request before merging**; ruleset: enable **Require a pull request before merging**).
-4. Require status checks to pass before merging (classic: tick **Require status checks to pass before merging** and **Require branches to be up to date before merging**; ruleset: enable **Require status checks to pass** and **Require branches to be up to date before merging**).
-5. In the status check search, add `ci`. Choose the **GitHub Actions** source for it. Add no other check.
-6. To apply the rule to admins too, tick **Do not allow bypassing the above settings** in classic branch protection or leave the bypass list empty in a ruleset. This is optional; the owner decides.
-7. Save the classic rule, or set the ruleset's enforcement to **Active** and create it.
+1. Repository **Settings**, then **Rules**, then **Rulesets**. Use a ruleset, not classic branch protection: `/factory dependabot` reads the base branch's rulesets and can't see classic protection, so every Dependabot PR would go to needs-human.
+2. **New branch ruleset** targeting the default branch.
+3. Enable **Require a pull request before merging**.
+4. Enable **Require status checks to pass**. Leave **Require branches to be up to date before merging** off. The trade-off: the Dependabot lane never asks for a rebase, so with it on a behind PR would go to a human; with it off, any PR can merge onto a newer `main` without CI re-running against it.
+5. In the status check search, add `ci` with the **GitHub Actions** source, and `CodeQL`, code scanning's check, with the **GitHub Advanced Security** source (code scanning's app). Don't add the `Analyze (...)` checks: CodeQL default setup doesn't run them on Dependabot PRs.
+6. To apply the rule to admins too, leave the ruleset's bypass list empty. This is optional; the owner decides.
+7. Set the ruleset's enforcement to **Active** and create it.
 
 To confirm, check that a failing PR has a blocked merge button and a passing PR can merge.
 
-When adding a workflow job, add it to `ci`'s `needs:` list. Branch protection stays the same.
+When adding a workflow job, add it to `ci`'s `needs:` list. The `main` ruleset stays the same.
 
 ## Require approval for workflows from outside contributors
 
@@ -80,7 +80,7 @@ A push protection block means nothing reached GitHub, so it is not a leak. Remov
 
 ## Dependabot alerts and security updates
 
-The owner enables these two repo settings. Alerts report known dependency advisories. Security updates open PRs to fix them. Those PRs require review and a passing `ci` check, with no auto-merge. Version updates use `.github/dependabot.yml` and need no repo setting. See [docs/conventions.md](conventions.md#dependency-updates-dependabot).
+The owner enables these two repo settings. Alerts report known dependency advisories. Security updates open PRs to fix them. Those PRs need a passing `ci` check. `/factory dependabot` reviews them and merges patch and minor updates like version updates; a major update of a direct dependency goes to a human. Version updates use `.github/dependabot.yml` and need no repo setting. See [docs/conventions.md](conventions.md#dependency-updates-dependabot).
 
 Availability, checked 2026-10-14 against GitHub's pages:
 
@@ -121,7 +121,7 @@ Follow these steps. Menu names come from [GitHub's default setup docs](https://d
 2. On the **CodeQL analysis** row, choose **Set up**, then **Default**, then **Enable CodeQL**. If no **Set up** button shows, default setup is already on.
 3. To see what it analyses, open the row's menu and choose **View CodeQL configuration**. Languages are changed under **Edit**.
 
-Confirm the `Analyze (...)` checks pass on `main` and appear on PRs. Leave them optional; they are not part of the `ci` gate yet.
+Confirm the `Analyze (...)` checks pass on `main` and appear on PRs. Leave them optional: default setup doesn't run them on Dependabot PRs. Code scanning's `CodeQL` check is required instead; see [Require the CI gate](#require-the-ci-gate-before-merging-to-main).
 
 Record who applied or confirmed each setting and when:
 

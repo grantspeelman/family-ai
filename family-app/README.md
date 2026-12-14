@@ -13,6 +13,8 @@ FAMILY_APP_DATA_DIR=/tmp/family-data cargo run -p family-app
 
 It listens on `127.0.0.1:8080`. Set `FAMILY_APP_ADDR` to listen elsewhere, for example `FAMILY_APP_ADDR=127.0.0.1:9001`. It stops cleanly on Ctrl-C or SIGTERM.
 
+Set `FAMILY_APP_ALLOWED_ORIGINS` to let a browser app on another origin call the note endpoints; see [CORS](#cors).
+
 ## Endpoints
 
 - `GET /healthz` returns `200` with the body `ok`.
@@ -73,6 +75,29 @@ curl -i http://127.0.0.1:8080/notes/1
 
 Use the `id` from the `POST` response in place of `/notes/1`.
 
+## CORS
+
+The Flutter app in `app/` calls the family app straight from the browser, from another origin, so the browser needs CORS. Only origins listed in `FAMILY_APP_ALLOWED_ORIGINS` are allowed. It is a comma-separated list such as `http://localhost:5000,https://app.example.com`. Each entry must match the browser's `Origin` header exactly: scheme, host and port, with no trailing slash. Blank entries, entries with characters a header cannot hold, and `*` are skipped. Allowing any origin with `*` is not supported.
+
+CORS comes from `tower-http`'s `CorsLayer`, the same layer the registry uses, on `/notes` and `/notes/{id}` only. It allows `GET` and `POST` with a `Content-Type` header, and lets the browser cache a preflight for 10 minutes.
+
+| Request | Response |
+| --- | --- |
+| `OPTIONS` preflight to a note route from an allowed origin | `200` with `Access-Control-Allow-Origin` set to that origin, and the allowed methods and headers. |
+| `OPTIONS` preflight to a note route from any other origin | `200` with no `Access-Control-Allow-Origin`, so the browser does not send the real request. |
+| `GET` or `POST` to a note route from an allowed origin | The normal response, with `Access-Control-Allow-Origin` set to that origin. |
+| `GET` or `POST` to a note route from any other origin | The normal response with no CORS headers; the browser withholds it from the page. |
+| `/healthz` or any other path | No CORS headers. |
+
+While the variable allows at least one origin, every note route response carries `Vary: origin, access-control-request-method, access-control-request-headers`. With it unset or blank, or when every entry is skipped, the app sends no CORS headers at all, `OPTIONS` on a note route gets `405`, and it prints a `family-app: no CORS` line to stderr on start.
+
+```sh
+FAMILY_APP_DATA_DIR=/tmp/family-data FAMILY_APP_ALLOWED_ORIGINS=http://localhost:5000 \
+  cargo run -p family-app
+```
+
+CORS is not access control: any client that is not a browser can still call the endpoints. There is no authentication yet.
+
 ## Database
 
 On start, before it listens, the app opens or creates `family.db` in `FAMILY_APP_DATA_DIR` and applies pending migrations (`family_app::db::open`). Migrations run through `diesel_migrations`. Each one runs once, in its own transaction, and Diesel records its version in the `__diesel_schema_migrations` table. A restart reuses the same file and data. Every pooled connection turns on foreign keys and waits up to 5 seconds for a locked database (`busy_timeout`).
@@ -110,4 +135,4 @@ The image listens on `0.0.0.0:8080` inside the container (`FAMILY_APP_ADDR`) and
 cargo test --locked -p family-app
 ```
 
-`tests/health.rs` and `tests/notes.rs` send requests straight into the router, the latter against a real database. `tests/storage.rs` opens databases in fresh temp directories. `tests/binary.rs` starts the built binary and checks its startup errors, `GET /healthz` and a note written and read back over the socket. CI runs them as part of the workspace-wide `cargo test --locked` in the `tests` job, in the dev container image.
+`tests/health.rs`, `tests/notes.rs` and `tests/cors.rs` send requests straight into the router, the latter two against a real database. `tests/storage.rs` opens databases in fresh temp directories. `tests/binary.rs` starts the built binary and checks its startup errors, `GET /healthz`, a note written and read back over the socket, and that `FAMILY_APP_ALLOWED_ORIGINS` turns CORS on. CI runs them as part of the workspace-wide `cargo test --locked` in the `tests` job, in the dev container image.

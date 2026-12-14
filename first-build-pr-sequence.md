@@ -55,7 +55,7 @@ Real Fly credentials swap in after this list, as a later step — not part of th
 
 ## Factory backlog for PRs 2–11
 
-PRs 2–9 are queued on the factory board as issues #45–#62. The Flutter skeleton and PRs 10 and 11 are issues #83–#85. Each spec opens with a Goal; if its details go stale, the Goal governs. `/factory next` takes the top unblocked issue, so several sessions can run in parallel.
+PRs 2–9 are queued for the factory as issues #45–#62, labelled `factory:backlog`. The Flutter skeleton and PRs 10 and 11 are issues #83–#85. Each spec opens with a Goal; if its details go stale, the Goal governs. `/factory next` takes the lowest-numbered unblocked issue, so several sessions can run in parallel.
 
 **Decisions:**
 

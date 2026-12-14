@@ -8,6 +8,8 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 license = "AGPL-3.0-only"
-# Bump together with RUST_VERSION in .devcontainer/Dockerfile and the rust tag in
-# registry/Dockerfile; .devcontainer/rust-version-check.sh fails CI if they differ.
+# Bump together with RUST_VERSION in .devcontainer/Dockerfile, the rust tags in
+# registry/Dockerfile and family-app/Dockerfile, and channel in rust-toolchain.toml.
+# .devcontainer/rust-version-check.sh fails CI if the Dockerfiles and this value
+# differ; it does not check rust-toolchain.toml yet.
 rust-version = "1.93"
