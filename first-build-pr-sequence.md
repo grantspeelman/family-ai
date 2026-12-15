@@ -65,6 +65,9 @@ PRs 2–9 were queued for the factory as issues #45–#62, labelled `factory:bac
 - API contracts and data handling stay in small PRs that get a close human read. The approver escalates them.
 - One SQLite stack for the workspace: Diesel with `diesel_migrations` and a `deadpool-diesel` pool, on bundled SQLite, with each migration as `up.sql` and `down.sql` under each app's `migrations/`. It replaced `sqlx`, which pinned an old bundled SQLite and lagged on the fix for RUSTSEC-2026-0459. Diesel also checks queries against `schema.rs` at compile time.
 - Accounts take an email and a family name. The email is unique, ignoring letter case. Keycloak is the planned identity provider and comes later; the account store is shaped so its subject id can take over the identity. Until auth exists, the polling query `accountStatus` returns only status and address, never personal data.
+- The notes endpoints use a per-Machine shared bearer token as the interim auth until Keycloak. Keycloak tokens can come later on top. #127 does the family app side, and #148 the registry side.
+- The registry does not keep the token. It generates it, hands it over and discards it. If it needs the token again, it rotates it.
+- The token reaches the Machine as a Fly secret, not as plain Machine env, because Fly's API returns env in plain text.
 - The front end comes before the end-to-end suite. #84 is blocked by #83, #60 and #61. #85 is blocked by #84.
 - The e2e setup (#53) was blocked by #84, #85, #58, #59, #50 and #51. All of them are closed, so #53 is now unblocked. It lands after PR 11.
 - #53 was re-specced. Its Chrome test always covers the form, the waiting state and the direct handoff. It owns the harness, the registry-to-Fly-mock wiring and teardown.
@@ -78,6 +81,7 @@ PRs 2–9 were queued for the factory as issues #45–#62, labelled `factory:bac
 - The Chrome `integration_test` against the real registry, Fly mock and family app comes with the e2e setup (#53). It runs with `flutter drive` and chromedriver. The same tests can later run on iOS and Android simulators.
 - CI builds and tests the web target only for now, on Linux in the dev container image. Android (emulator) and iOS (macOS runner) builds come later.
 - The Flutter app lives in a new top-level `app/` directory, outside the Cargo workspace. A skeleton PR comes first. It adds the Flutter SDK to the dev container, an `app` CI job in `ci`'s `needs:`, and widens the factory allowed paths to Dart files in `app/lib`, `app/test` and `app/integration_test`, plus `app/README.md`. It is human-merged, like the crate skeletons.
+- The Flutter app's third-party packages get a license check in CI, against the same allowlist `cargo-deny` uses. That is #149.
 - The skeleton is #83, the first front-end job. PR 10 builds on it, and PR 11 builds on PR 10.
 - PR 12 is two jobs, both blocked by #62: boot timing (#143) and the persistence re-check (#144). #144 is a scheduled workflow outside the required `ci` check, and it is human-merged because it adds a workflow.
 - The 100% coverage job moved from #70 to #142. #70 was closed as a duplicate, and its PR #119 was closed as stale. #142 is blocked by #62, so it runs against the final crate set. The e2e crate counts, with no exclusions. If the e2e crate's `#[ignore]` tests can't be counted toward coverage, the factory's build stage stops and reports to a human instead of adding exclusions.
@@ -180,7 +184,7 @@ Real Fly needs a later job that waits for a Machine to start, since real Fly ret
 
 ## Hardening and follow-ups
 
-These jobs came out of reviews and are not part of the twelve PRs. `/factory next` takes the lowest-numbered unblocked job. #53 goes first. The follow-ups are unblocked now, so they run alongside or after #53. Once #53 merges, #62 takes priority again, because it has the lower number. #142–#144 are blocked by #62, so they wait for it. Once #62 merges, they come after any open follow-up numbered below #142, and before #146.
+These jobs came out of reviews and are not part of the twelve PRs. `/factory next` takes the lowest-numbered open, unblocked `factory:backlog` issue. #53 goes first. The follow-ups other than #148 are unblocked now, so they run alongside or after #53. Once #53 merges, #62 takes priority again, because it has the lower number. #142–#144 are blocked by #62, so they wait for it. Once #62 merges, they come after any open follow-up numbered below #142, and before #146, #148 and #149. #148 is blocked by #127, so it waits for #127 to merge.
 
 | Issue | Job | Blocked by | Review | Status |
 | --- | --- | --- | --- | --- |
@@ -194,12 +198,14 @@ These jobs came out of reviews and are not part of the twelve PRs. `/factory nex
 | #117 | registry: bound the startup tests' wait | — | skim | open |
 | #118 | registry: README gaps for the account store | — | skim | open |
 | #126 | tidy-ups from the family app image job | — | skim | open |
-| #127 | family app: authenticate the notes endpoints | — | close read | needs-human |
+| #127 | family app: authenticate the notes endpoints | — | close read | open |
 | #146 | CI: skip jobs a pull request does not touch | — | close read | open |
+| #148 | registry: give each Machine its access token as a Fly secret, with Fly mock secrets support | #127 | close read | open |
+| #149 | app: gate Flutter package licenses in CI | — | close read | open |
 
-#127 is on hold, labelled needs-human, until the owner answers the three decisions in its spec. They are listed under [Open questions](#open-questions).
+The owner settled #127's three decisions on 15 December 2026, so it is back in `factory:backlog`. They are listed under [Decisions](#factory-backlog-for-prs-212). #148 is the registry side of the same decisions.
 
-#146 is human-merged, because it changes `.github/workflows/`.
+#146 is human-merged, because it changes `.github/workflows/`. #149 is human-merged too, because it adds a CI job.
 
 ## Working notes: sizing and splitting PRs
 
@@ -216,11 +222,7 @@ This rule applies as a standing step throughout the build, not just at the two b
 
 | Question | Why it matters | Who can answer | Blocks |
 | --- | --- | --- | --- |
-| Is a per-Machine shared bearer token the right interim mechanism for the notes endpoints until Keycloak, or should notes wait for Keycloak? | Until it is decided, the notes endpoints have no authentication. | Owner | #127, and a registry follow-up, not yet filed |
-| Where does the registry keep the token: in its database, encrypted or plain, or not at all? | It decides what a leak of the registry's database exposes. | Owner | #127, and a registry follow-up, not yet filed |
-| Is the token delivered as a plain Machine env variable or as a Fly secret? | It decides who can read the token from Fly. | Owner | #127, and a registry follow-up, not yet filed |
-| Should outside contributions need a CLA (or similar)? | Without one, the copyright holder cannot easily relicense or dual-license later, and App Store distribution of the native clients gets harder. | Owner | Accepting outside contributions |
-| How do we check the licenses of the Flutter app's third-party dependencies? | `cargo-deny` doesn't cover them, so a Dart dependency could bring in a disallowed license. | Owner | Nothing yet |
+| Should outside contributions need a CLA (or similar)? | Without one, the copyright holder cannot easily relicense or dual-license later, and App Store distribution of the native clients gets harder. | Owner | Accepting the first outside contribution |
 
 ## Licensing
 
@@ -231,16 +233,17 @@ This rule applies as a standing step throughout the build, not just at the two b
 - Permissive licenses (MIT, Apache-2.0, BSD, ISC, public domain such as SQLite) are fine.
 - Disallow GPL-2.0-only, proprietary libraries, and source-available licenses with usage restrictions (SSPL, BSL, Elastic, FSL, O'Saasy).
 - `cargo-deny` with a license allowlist covers every crate in the workspace, in CI and in the pre-commit hook when dependencies change. Added in PR 2 (#46).
+- #149 adds a CI check of the Flutter app's third-party packages against the same allowlist.
 - Dev tooling (linters, coverage, CI) is not linked into shipped code, so it is out of scope for the gate.
 
 **Also decided to track:**
 
 - A `LICENSE` file goes into the repo in PR 0 once the license is confirmed.
 
-**Open questions:** a CLA, and a license check for the Flutter app's dependencies. Both are in [Open questions](#open-questions).
+**Open question:** a CLA, to be settled before the first outside contribution. It is in [Open questions](#open-questions).
 
 ## Change log
 
 - 1 November 2026: last revision before this log.
 - 14 December 2026: Marked PRs 2–6, 8, 10 and 11 done. Split PR 12 into #143 and #144. Moved the coverage job from #70 to #142, after #62. Added a Status column and greyed done jobs in the graph. Added the hardening and follow-ups table. Put #127 on hold pending owner decisions. Added open questions.
-- 15 December 2026: Added #146 (CI path filtering) to the follow-ups.
+- 15 December 2026: Added #146 (CI path filtering) to the follow-ups. Settled #127's token decisions and moved it back to backlog. Added #148 and #149. Deferred the CLA until before the first outside contribution. Replaced the Flutter license open question with #149.
