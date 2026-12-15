@@ -6,14 +6,22 @@
 //! then `http://<private_ip>:<machine port>`, with IPv6 in brackets. Anything
 //! else makes it `failed`. Log lines carry the account id and the error, never
 //! the email, the family name or the Fly token.
+//!
+//! At most [`MAX_CONCURRENT`] accounts provision at once. A caller takes a
+//! [`Slot`] before it stores the account, and the background task holds it
+//! until it ends, however it ends.
 
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     fmt,
+    future::Future,
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
+
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     accounts::{AccountStore, StoreError},
@@ -27,6 +35,9 @@ pub const MACHINE_PORT_VAR: &str = "REGISTRY_FAMILY_APP_PORT";
 pub const DEFAULT_MACHINE_PORT: u16 = 8080;
 /// How long provisioning may take in total before the account fails.
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(60);
+/// The most accounts that may provision at the same time. Calls over it are
+/// rejected, not queued.
+pub const MAX_CONCURRENT: usize = 3;
 
 /// Each app name is this prefix plus the account id, such as `family-42`.
 pub const APP_NAME_PREFIX: &str = "family-";
@@ -57,21 +68,31 @@ pub fn machine_port_from(lookup: impl FnOnce(&str) -> Option<OsString>) -> Resul
         .ok_or_else(|| format!("{MACHINE_PORT_VAR} must be a port number from 1 to 65535"))
 }
 
-/// What the background task needs to provision an account.
+/// What the background task needs to provision an account. Clones share
+/// the same [`MAX_CONCURRENT`] slots.
 #[derive(Clone, Debug)]
 pub struct Provisioner {
     client: FlyClient,
     machine_port: u16,
     time_limit: Duration,
+    slots: Arc<Semaphore>,
+}
+
+/// One of the [`MAX_CONCURRENT`] provisioning slots. Dropping it frees it.
+#[must_use = "dropping a slot frees it at once"]
+#[derive(Debug)]
+pub struct Slot {
+    _permit: OwnedSemaphorePermit,
 }
 
 impl Provisioner {
-    /// A provisioner with the [`DEFAULT_TIME_LIMIT`].
+    /// A provisioner with the [`DEFAULT_TIME_LIMIT`] and its own slots.
     pub fn new(client: FlyClient, machine_port: u16) -> Self {
         Self {
             client,
             machine_port,
             time_limit: DEFAULT_TIME_LIMIT,
+            slots: Arc::new(Semaphore::new(MAX_CONCURRENT)),
         }
     }
 
@@ -81,10 +102,20 @@ impl Provisioner {
         self
     }
 
-    /// Starts provisioning the account in a background task and returns at once.
-    pub fn spawn(&self, store: AccountStore, id: i64) {
+    /// Takes a free slot without waiting, or `None` when all are in use.
+    pub fn try_reserve(&self) -> Option<Slot> {
+        self.slots
+            .clone()
+            .try_acquire_owned()
+            .ok()
+            .map(|permit| Slot { _permit: permit })
+    }
+
+    /// Starts provisioning the account in a background task and returns at
+    /// once. The task holds `slot` until it ends.
+    pub fn spawn(&self, store: AccountStore, id: i64, slot: Slot) {
         let provisioner = self.clone();
-        tokio::spawn(async move { provisioner.run(&store, id).await });
+        spawn_holding(slot, async move { provisioner.run(&store, id).await });
     }
 
     async fn run(&self, store: &AccountStore, id: i64) {
@@ -155,6 +186,15 @@ impl Provisioner {
     }
 }
 
+/// Runs `task` in the background and frees `slot` when it ends. A panic or an
+/// abort drops the task's state, so the slot is freed then too.
+fn spawn_holding(slot: Slot, task: impl Future<Output = ()> + Send + 'static) {
+    tokio::spawn(async move {
+        let _slot = slot;
+        task.await;
+    });
+}
+
 /// Why provisioning failed. The text never holds personal data or the token.
 enum Failure {
     Fly(FlyError),
@@ -184,6 +224,45 @@ impl fmt::Display for Failure {
             Self::NotStarted(state) => write!(f, "the Machine is {state:?}, not \"started\""),
             Self::BadPrivateIp => f.write_str("the Machine's private_ip is not an IP address"),
             Self::TimedOut => f.write_str("timed out"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fly::FlyConfig;
+
+    fn provisioner() -> Provisioner {
+        let config = FlyConfig::new("http://127.0.0.1:9", None).unwrap();
+        Provisioner::new(FlyClient::new(config).unwrap(), 8080)
+    }
+
+    #[test]
+    fn slots_run_out_at_the_cap_and_come_back_on_drop() {
+        let provisioner = provisioner();
+        let shared = provisioner.clone();
+        let mut held: Vec<Slot> = (0..MAX_CONCURRENT)
+            .map(|_| shared.try_reserve().expect("a free slot"))
+            .collect();
+        assert!(provisioner.try_reserve().is_none());
+        held.pop();
+        assert!(provisioner.try_reserve().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_panicking_task_frees_its_slot() {
+        let provisioner = provisioner();
+        let slots: Vec<Slot> = (0..MAX_CONCURRENT)
+            .map(|_| provisioner.try_reserve().unwrap())
+            .collect();
+        for slot in slots {
+            spawn_holding(slot, async { panic!("provisioning task panicked") });
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while provisioner.slots.available_permits() < MAX_CONCURRENT {
+            assert!(tokio::time::Instant::now() < deadline, "slots not freed");
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 }
