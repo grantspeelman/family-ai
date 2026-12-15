@@ -3,7 +3,7 @@
 //! in `fly-mock/tests/fixtures/openapi.json`.
 //!
 //! The client talks to a small stub server on `127.0.0.1` that records each
-//! request body as sent. No `fly-mock` process runs.
+//! request's method, path and body as sent. No `fly-mock` process runs.
 
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -165,19 +165,62 @@ fn assert_request_matches(template: &str, body: &Value) {
     );
 }
 
-type Log = Arc<Mutex<Vec<Bytes>>>;
+/// Checks that the snapshot declares `method` for `template`, and that `path`
+/// is `template` with `{app_name}` set to `app`.
+fn check_route(template: &str, app: &str, method: &str, path: &str) -> Result<(), String> {
+    let Some(operations) = SPEC["paths"].get(template) else {
+        return Err(format!("the snapshot has no path {template}"));
+    };
+    if operations.get(method.to_ascii_lowercase()).is_none() {
+        return Err(format!("the snapshot declares no {method} on {template}"));
+    }
+    let expected: Vec<&str> = template.split('/').collect();
+    let actual: Vec<&str> = path.split('/').collect();
+    let fits = expected.len() == actual.len()
+        && expected.iter().zip(&actual).all(|(want, got)| {
+            match want.strip_prefix('{').and_then(|w| w.strip_suffix('}')) {
+                Some("app_name") => *got == app,
+                Some(other) => panic!("no value for {{{other}}} in {template}"),
+                None => want == got,
+            }
+        });
+    if fits {
+        Ok(())
+    } else {
+        Err(format!("{path} does not fit {template} for app {app}"))
+    }
+}
+
+/// Checks a recorded request's method and path against the operation the
+/// snapshot declares for `template`.
+fn assert_route(template: &str, app: &str, request: &Sent) {
+    if let Err(why) = check_route(template, app, &request.method, &request.path) {
+        panic!("{} {}: {why}", request.method, request.path);
+    }
+}
+
+/// A request as the stub received it.
+struct Sent {
+    method: String,
+    path: String,
+    body: Value,
+}
+
+type Log = Arc<Mutex<Vec<(String, String, Bytes)>>>;
 
 /// Starts a server on `127.0.0.1` that answers everything with `status` and
-/// `body`, recording each request body as sent.
+/// `body`, recording each request's method, path and body as sent.
 async fn stub(status: u16, body: Value) -> (FlyClient, Log) {
     async fn handle(
         State((status, body, log)): State<(u16, String, Log)>,
         request: Request,
     ) -> (StatusCode, [(&'static str, &'static str); 1], String) {
+        let method = request.method().to_string();
+        let path = request.uri().path().to_owned();
         let bytes = axum::body::to_bytes(request.into_body(), usize::MAX)
             .await
             .unwrap();
-        log.lock().unwrap().push(bytes);
+        log.lock().unwrap().push((method, path, bytes));
         (
             StatusCode::from_u16(status).unwrap(),
             [("content-type", "application/json")],
@@ -196,11 +239,17 @@ async fn stub(status: u16, body: Value) -> (FlyClient, Log) {
     (FlyClient::new(config).unwrap(), log)
 }
 
-/// The one body the stub received, parsed from the bytes the client sent.
-fn sent(log: &Log) -> Value {
-    let bodies = log.lock().unwrap();
-    assert_eq!(bodies.len(), 1, "expected one request");
-    serde_json::from_slice(&bodies[0]).expect("request body is JSON")
+/// The one request the stub received, its body parsed from the bytes the
+/// client sent.
+fn sent(log: &Log) -> Sent {
+    let requests = log.lock().unwrap();
+    assert_eq!(requests.len(), 1, "expected one request");
+    let (method, path, bytes) = &requests[0];
+    Sent {
+        method: method.clone(),
+        path: path.clone(),
+        body: serde_json::from_slice(bytes).expect("request body is JSON"),
+    }
 }
 
 fn app_sample() -> Value {
@@ -263,9 +312,13 @@ async fn create_app_sends_a_create_app_request() {
 
     client.create_app("fam-1", "personal").await.unwrap();
 
-    let body = sent(&log);
-    assert_eq!(body, json!({"name": "fam-1", "org_slug": "personal"}));
-    assert_request_matches(APPS, &body);
+    let request = sent(&log);
+    assert_route(APPS, "fam-1", &request);
+    assert_eq!(
+        request.body,
+        json!({"name": "fam-1", "org_slug": "personal"})
+    );
+    assert_request_matches(APPS, &request.body);
 }
 
 #[tokio::test]
@@ -299,7 +352,9 @@ async fn create_volume_matches_the_spec() {
 
     let volume = client.create_volume("fam-1", &request).await.unwrap();
 
-    assert_request_matches(VOLUMES, &sent(&log));
+    let received = sent(&log);
+    assert_route(VOLUMES, "fam-1", &received);
+    assert_request_matches(VOLUMES, &received.body);
     assert_eq!(volume.id, "vol_123");
     assert_eq!(volume.name, "data");
     assert_eq!(volume.region, "jnb");
@@ -316,7 +371,9 @@ async fn create_machine_with_every_optional_field_matches_the_spec() {
 
     let machine = client.create_machine("fam-1", &request).await.unwrap();
 
-    let body = sent(&log);
+    let received = sent(&log);
+    assert_route(MACHINES, "fam-1", &received);
+    let body = received.body;
     for key in ["/name", "/region", "/config/env", "/config/mounts"] {
         assert!(body.pointer(key).is_some(), "{body} has no {key}");
     }
@@ -344,7 +401,9 @@ async fn create_machine_with_no_optional_field_matches_the_spec() {
 
     client.create_machine("fam-1", &request).await.unwrap();
 
-    let body = sent(&log);
+    let received = sent(&log);
+    assert_route(MACHINES, "fam-1", &received);
+    let body = received.body;
     assert_eq!(
         body,
         json!({"config": {"image": "registry.fly.io/family-app:latest"}})
@@ -390,4 +449,61 @@ fn a_size_sent_as_a_string_is_rejected() {
 #[should_panic(expected = "no schema at")]
 fn a_missing_schema_pointer_fails() {
     assert_valid(&response_pointer(VOLUMES, 299), &json!({}));
+}
+
+#[test]
+fn the_declared_routes_fit() {
+    assert_eq!(check_route(APPS, "fam-1", "POST", "/v1/apps"), Ok(()));
+    assert_eq!(
+        check_route(VOLUMES, "fam-1", "POST", "/v1/apps/fam-1/volumes"),
+        Ok(())
+    );
+    assert_eq!(
+        check_route(MACHINES, "fam-1", "POST", "/v1/apps/fam-1/machines"),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_different_method_is_rejected() {
+    assert!(check_route(VOLUMES, "fam-1", "PUT", "/v1/apps/fam-1/volumes").is_err());
+}
+
+#[test]
+fn a_different_path_is_rejected() {
+    for path in [
+        "/v1/apps/fam-1/volume",
+        "/v1/apps/fam-2/volumes",
+        "/v1/apps/volumes",
+        "/v1/apps/fam-1/volumes/extra",
+        "/apps/fam-1/volumes",
+    ] {
+        assert!(
+            check_route(VOLUMES, "fam-1", "POST", path).is_err(),
+            "{path} was accepted"
+        );
+    }
+}
+
+#[test]
+fn a_template_missing_from_the_snapshot_is_rejected() {
+    let error = check_route(
+        "/v1/apps/{app_name}/volume",
+        "fam-1",
+        "POST",
+        "/v1/apps/fam-1/volume",
+    )
+    .unwrap_err();
+    assert!(error.contains("no path"), "{error}");
+}
+
+#[test]
+#[should_panic(expected = "does not fit")]
+fn a_recorded_request_on_the_wrong_path_fails() {
+    let request = Sent {
+        method: "POST".into(),
+        path: "/v1/apps/fam-1/volume".into(),
+        body: json!({}),
+    };
+    assert_route(VOLUMES, "fam-1", &request);
 }
