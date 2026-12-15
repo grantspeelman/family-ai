@@ -1,6 +1,6 @@
 # Family AI — First Build: PR Sequence
 
-*Last updated 1 November 2026.*
+*Last updated 14 December 2026.*
 
 Breaks the account-to-VM skeleton spec into a numbered sequence of PRs for agentic development, with tooling and testing built in from the start rather than bolted on.
 
@@ -35,27 +35,27 @@ Also in PR 0:
 | # | PR | Notes |
 | --- | --- | --- |
 | 1 | Scaffold the registry app | Done (merged). Empty GraphQL schema, deployable. No logic yet. |
-| 2 | Workspace tooling | Linting, duplication detection, complexity detection, coverage reporting, a dependency license check against the AGPL-compatible allowlist, wired into CI. Split into #45–#49, one job per tool. |
-| 3 | Account creation mutation | Minimal — email and family name, stored in the registry's own metadata store. No Fly integration yet. |
-| 4 | Fly mock service | Imitates the create-app, create-volume, create-Machine endpoints. Actually boots the real family Rust app as its "Machine" and hands back its address. No Firecracker — API shape only. Split into #50, #54 and #59: the crate skeleton, the API endpoints, then wiring it to actually spawn the family app. |
-| 5 | Fly integration on the registry | Account creation calls the mock's API to create the family's app, volume and Machine. Swapping the mock for real Fly later shouldn't change this code, only the base URL. |
-| 6 | Scaffold the Rust family app | Boots, connects to SQLite on its volume, runs migrations, creates the table. |
+| 2 | Workspace tooling | Done (merged). Linting, duplication detection, complexity detection, coverage reporting, a dependency license check against the AGPL-compatible allowlist, wired into CI. Split into #45–#49, one job per tool. |
+| 3 | Account creation mutation | Done (merged). Minimal — email and family name, stored in the registry's own metadata store. No Fly integration yet. |
+| 4 | Fly mock service | Done (merged). Imitates the create-app, create-volume, create-Machine endpoints. Actually boots the real family Rust app as its "Machine" and hands back its address. No Firecracker — API shape only. Split into #50, #54 and #59: the crate skeleton, the API endpoints, then wiring it to actually spawn the family app. |
+| 5 | Fly integration on the registry | Done (merged). Account creation calls the mock's API to create the family's app, volume and Machine. Swapping the mock for real Fly later shouldn't change this code, only the base URL. |
+| 6 | Scaffold the Rust family app | Done (merged). Boots, connects to SQLite on its volume, runs migrations, creates the table. |
 | 7 | Family app tooling | Folded into PR 2. The tooling is workspace-wide, so the family app is covered when it joins the workspace. |
-| 8 | Round-trip endpoint | Write a row, read it back — real proof of the database round trip, not a hello-world reply. |
+| 8 | Round-trip endpoint | Done (merged). Write a row, read it back — real proof of the database round trip, not a hello-world reply. |
 | 9 | End-to-end test suite | Lands after PRs 10 and 11. The Flutter app, registry, mock and family app together, asserting the full chain end to end. Starts with the e2e setup (#53), then #62. |
-| 10 | Front end: form and waiting state | Account creation form, waiting state while the Machine boots. Preceded by the Flutter skeleton PR (#83). Also adds registry CORS. Tested with widget tests using fake clients. Issue #84. |
-| 11 | Front end: direct handoff | Once ready, talks directly to the family app's address (not proxied through the registry) and shows the real response. Also adds family app CORS. Tested with widget tests using fake clients. Issue #85. |
-| 12 | Persistence re-check | After an idle period (an hour or more), re-run the registry flow and confirm the earlier row is still on the volume. |
+| 10 | Front end: form and waiting state | Done (merged). Account creation form, waiting state while the Machine boots. Preceded by the Flutter skeleton PR (#83). Also adds registry CORS. Tested with widget tests using fake clients. Issue #84. |
+| 11 | Front end: direct handoff | Done (merged). Once ready, talks directly to the family app's address (not proxied through the registry) and shows the real response. Also adds family app CORS. Tested with widget tests using fake clients. Issue #85. |
+| 12 | Persistence re-check | After an idle period (an hour or more), re-run the registry flow and confirm the earlier row is still on the volume. Split into #143 (boot timing) and #144 (scheduled persistence re-check), both after #62. |
 
-**Build order.** PR numbers stay stable, so they no longer give the build order. The front end comes before the end-to-end suite, and PR 9 now lands after PRs 10 and 11. The order is the Flutter skeleton (#83), then PR 10 (#84), then PR 11 (#85), then the e2e setup (#53), then #62.
+**Build order.** PR numbers stay stable, so they no longer give the build order. The front end comes before the end-to-end suite, and PR 9 lands after PRs 10 and 11. The Flutter skeleton (#83), PR 10 (#84) and PR 11 (#85) have landed. The rest of the first build runs as the e2e setup (#53), then #62, then #142, #143 and #144.
 
-**PR 12 addition — boot timing.** Record cold boot time end to end (app create → volume attach → Machine start → app ready) and Rust family app startup time as logged metrics during the persistence check, rather than a tight blocking gate. The architecture notes (not in this repo) flag this as genuinely unmeasured — Firecracker itself boots in roughly 125 milliseconds, but the rest of the path (disk attach, mount, app start, migrations) has no real numbers yet. Assert only a generous sanity ceiling in CI for now (e.g. under 5 seconds, not 500 milliseconds) so a real regression still fails the build without chasing CI noise. Once real numbers exist, tighten the threshold with data instead of a guess.
+**PR 12 addition — boot timing.** Record cold boot time end to end (app create → volume attach → Machine start → app ready) and Rust family app startup time as metrics logged in the e2e harness (#143), rather than a tight blocking gate. The architecture notes (not in this repo) flag this as genuinely unmeasured — Firecracker itself boots in roughly 125 milliseconds, but the rest of the path (disk attach, mount, app start, migrations) has no real numbers yet. Assert only a generous sanity ceiling in CI for now (e.g. under 5 seconds, not 500 milliseconds) so a real regression still fails the build without chasing CI noise. Once real numbers exist, tighten the threshold with data instead of a guess.
 
 Real Fly credentials swap in after this list, as a later step — not part of the twelve.
 
-## Factory backlog for PRs 2–11
+## Factory backlog for PRs 2–12
 
-PRs 2–9 are queued for the factory as issues #45–#62, labelled `factory:backlog`. The Flutter skeleton and PRs 10 and 11 are issues #83–#85. Each spec opens with a Goal; if its details go stale, the Goal governs. `/factory next` takes the lowest-numbered unblocked issue, so several sessions can run in parallel.
+PRs 2–9 were queued for the factory as issues #45–#62, labelled `factory:backlog`. All are done except #53 and #62, which are still in `factory:backlog`. The Flutter skeleton and PRs 10 and 11 are issues #83–#85, all now done. PR 12 is #143 and #144, and the 100% coverage job is #142. Each spec opens with a Goal; if its details go stale, the Goal governs. `/factory next` takes the lowest-numbered unblocked issue, so several sessions can run in parallel.
 
 **Decisions:**
 
@@ -66,7 +66,7 @@ PRs 2–9 are queued for the factory as issues #45–#62, labelled `factory:back
 - One SQLite stack for the workspace: Diesel with `diesel_migrations` and a `deadpool-diesel` pool, on bundled SQLite, with each migration as `up.sql` and `down.sql` under each app's `migrations/`. It replaced `sqlx`, which pinned an old bundled SQLite and lagged on the fix for RUSTSEC-2026-0459. Diesel also checks queries against `schema.rs` at compile time.
 - Accounts take an email and a family name. The email is unique, ignoring letter case. Keycloak is the planned identity provider and comes later; the account store is shaped so its subject id can take over the identity. Until auth exists, the polling query `accountStatus` returns only status and address, never personal data.
 - The front end comes before the end-to-end suite. #84 is blocked by #83, #60 and #61. #85 is blocked by #84.
-- The e2e setup (#53) is blocked by #84, #85, #58 and #59, and by the closed #50 and #51. It lands after PR 11. It is not done.
+- The e2e setup (#53) was blocked by #84, #85, #58, #59, #50 and #51. All of them are closed, so #53 is now unblocked. It lands after PR 11.
 - #53 was re-specced. Its Chrome test always covers the form, the waiting state and the direct handoff. It owns the harness, the registry-to-Fly-mock wiring and teardown.
 - #53 is human-merged, because it adds a CI job and widens the allowed paths.
 - #62 follows #53 and uses its harness. #62 was trimmed to an API-level round trip, with exact contract checks and step-by-step failure messages.
@@ -79,33 +79,37 @@ PRs 2–9 are queued for the factory as issues #45–#62, labelled `factory:back
 - CI builds and tests the web target only for now, on Linux in the dev container image. Android (emulator) and iOS (macOS runner) builds come later.
 - The Flutter app lives in a new top-level `app/` directory, outside the Cargo workspace. A skeleton PR comes first. It adds the Flutter SDK to the dev container, an `app` CI job in `ci`'s `needs:`, and widens the factory allowed paths to Dart files in `app/lib`, `app/test` and `app/integration_test`, plus `app/README.md`. It is human-merged, like the crate skeletons.
 - The skeleton is #83, the first front-end job. PR 10 builds on it, and PR 11 builds on PR 10.
-- PR 12 is still to be planned.
+- PR 12 is two jobs, both blocked by #62: boot timing (#143) and the persistence re-check (#144). #144 is a scheduled workflow outside the required `ci` check, and it is human-merged because it adds a workflow.
+- The 100% coverage job moved from #70 to #142. #70 was closed as a duplicate, and its PR #119 was closed as stale. #142 is blocked by #62, so it runs against the final crate set. The e2e crate counts, with no exclusions. If the e2e crate's `#[ignore]` tests can't be counted toward coverage, the factory's build stage stops and reports to a human instead of adding exclusions.
 
-| Issue | Job | From PR | Blocked by | Review |
-| --- | --- | --- | --- | --- |
-| #45 | clippy + rustfmt gate | PR 2 | — | skim |
-| #46 | cargo-deny gate | PR 2 | — | skim |
-| #47 | coverage gate | PR 2 | — | skim |
-| #48 | duplication gate | PR 2 | — | skim |
-| #49 | complexity gate | PR 2 | — | skim |
-| #50 | Fly mock crate skeleton | PR 4 | #45, #46 | skim |
-| #51 | family app crate skeleton | PR 6 | #45, #46 | skim |
-| #52 | registry dependencies | PRs 3, 5 | #50 | skim |
-| #53 | end-to-end setup: harness, wiring, teardown, Chrome test | PR 9 | #50, #51, #84, #85, #58, #59 | close read |
-| #54 | Fly mock: create app, volume, Machine | PR 4 | #50 | close read |
-| #55 | family app: SQLite on its volume | PR 6 | #51 | close read |
-| #56 | registry: account store | PR 3 | #52 | close read |
-| #57 | registry: Fly API client | PR 5 | #52, #54 | skim |
-| #58 | family app: round-trip endpoint | PR 8 | #55 | close read |
-| #59 | Fly mock starts the family app | PR 4 | #54, #55 | close read |
-| #60 | registry: createAccount mutation | PR 3 | #56 | close read |
-| #61 | registry: account provisioning | PR 5 | #60, #57 | close read |
-| #62 | end-to-end: API-level round trip | PR 9 | #53, #61, #59, #58 | skim |
-| #83 | Flutter app skeleton | Before PR 10 | — | close read |
-| #84 | front end: form and waiting state, registry CORS | PR 10 | #83, #60, #61 | close read |
-| #85 | front end: direct handoff, family app CORS | PR 11 | #84 | close read |
+| Issue | Job | From PR | Blocked by | Review | Status |
+| --- | --- | --- | --- | --- | --- |
+| #45 | clippy + rustfmt gate | PR 2 | — | skim | done |
+| #46 | cargo-deny gate | PR 2 | — | skim | done |
+| #47 | coverage gate | PR 2 | — | skim | done |
+| #48 | duplication gate | PR 2 | — | skim | done |
+| #49 | complexity gate | PR 2 | — | skim | done |
+| #50 | Fly mock crate skeleton | PR 4 | #45, #46 | skim | done |
+| #51 | family app crate skeleton | PR 6 | #45, #46 | skim | done |
+| #52 | registry dependencies | PRs 3, 5 | #50 | skim | done |
+| #53 | end-to-end setup: harness, wiring, teardown, Chrome test | PR 9 | #50, #51, #84, #85, #58, #59 | close read | open, unblocked |
+| #54 | Fly mock: create app, volume, Machine | PR 4 | #50 | close read | done |
+| #55 | family app: SQLite on its volume | PR 6 | #51 | close read | done |
+| #56 | registry: account store | PR 3 | #52 | close read | done |
+| #57 | registry: Fly API client | PR 5 | #52, #54 | skim | done |
+| #58 | family app: round-trip endpoint | PR 8 | #55 | close read | done |
+| #59 | Fly mock starts the family app | PR 4 | #54, #55 | close read | done |
+| #60 | registry: createAccount mutation | PR 3 | #56 | close read | done |
+| #61 | registry: account provisioning | PR 5 | #60, #57 | close read | done |
+| #62 | end-to-end: API-level round trip | PR 9 | #53, #61, #59, #58 | skim | open, blocked by #53 |
+| #83 | Flutter app skeleton | Before PR 10 | — | close read | done |
+| #84 | front end: form and waiting state, registry CORS | PR 10 | #83, #60, #61 | close read | done |
+| #85 | front end: direct handoff, family app CORS | PR 11 | #84 | close read | done |
+| #142 | 100% workspace line coverage, gated | PR 2 | #62 | close read | open |
+| #143 | boot timing in the e2e harness | PR 12 | #62 | skim | open |
+| #144 | scheduled persistence re-check | PR 12 | #62 | close read | open |
 
-The same dependencies as a graph. An arrow points from a job to the job it blocks.
+The same dependencies as a graph. An arrow points from a job to the job it blocks. Done jobs are grey.
 
 ```mermaid
 flowchart LR
@@ -130,6 +134,9 @@ flowchart LR
     i83["#83 Flutter skeleton"]
     i84["#84 form and waiting state"]
     i85["#85 direct handoff"]
+    i142["#142 100% coverage"]
+    i143["#143 boot timing"]
+    i144["#144 persistence re-check"]
 
     i45 --> i50
     i46 --> i50
@@ -161,9 +168,35 @@ flowchart LR
     i85 --> i53
     i58 --> i53
     i59 --> i53
+    i62 --> i142
+    i62 --> i143
+    i62 --> i144
+
+    classDef done fill:#e6e6e6,stroke:#999,color:#555
+    class i45,i46,i47,i48,i49,i50,i51,i52,i54,i55,i56,i57,i58,i59,i60,i61,i83,i84,i85 done
 ```
 
 Real Fly needs a later job that waits for a Machine to start, since real Fly returns `created` from create-Machine.
+
+## Hardening and follow-ups
+
+These jobs came out of reviews and are not part of the twelve PRs. `/factory next` takes the lowest-numbered unblocked job. #53 goes first. The follow-ups are unblocked now, so they run alongside or after #53. Once #53 merges, #62 takes priority again, because it has the lower number. #142–#144 come last, because they have higher numbers than the follow-ups and are blocked by #62.
+
+| Issue | Job | Blocked by | Review | Status |
+| --- | --- | --- | --- | --- |
+| #108 | registry: check the Fly client's request paths and methods against the OpenAPI snapshot | — | skim | open |
+| #109 | registry: share one stub server between the registry's test files (partly done: `tests/common` has a stub, `fly_client.rs` still has its own) | — | skim | open |
+| #110 | registry: pin the panic reason in the contract test's misnamed-field negative test | — | skim | open |
+| #113 | registry: cap concurrent account provisioning at 3, `PROVISIONING_BUSY` | — | close read | open |
+| #114 | registry: at most 5 accounts in total, `ACCOUNT_LIMIT_REACHED` | — | close read | open |
+| #115 | registry: rate-limit `createAccount` per client IP, `RATE_LIMITED` | — | close read | open |
+| #116 | registry: limit GraphQL depth, complexity and request size | — | close read | open |
+| #117 | registry: bound the startup tests' wait | — | skim | open |
+| #118 | registry: README gaps for the account store | — | skim | open |
+| #126 | tidy-ups from the family app image job | — | skim | open |
+| #127 | family app: authenticate the notes endpoints | — | close read | needs-human |
+
+#127 is on hold, labelled needs-human, until the owner answers the three decisions in its spec. They are listed under [Open questions](#open-questions).
 
 ## Working notes: sizing and splitting PRs
 
@@ -175,6 +208,16 @@ Size each resulting PR by how much of Gman's attention it actually needs, not by
 - Anything with real judgement calls — API contracts, data handling, security-adjacent code — stays small enough to read closely, line by line.
 
 This rule applies as a standing step throughout the build, not just at the two bundles already broken down (PR 2 and PR 4).
+
+## Open questions
+
+| Question | Why it matters | Who can answer | Blocks |
+| --- | --- | --- | --- |
+| Is a per-Machine shared bearer token the right interim mechanism for the notes endpoints until Keycloak, or should notes wait for Keycloak? | Until it is decided, the notes endpoints have no authentication. | Owner | #127, and a registry follow-up, not yet filed |
+| Where does the registry keep the token: in its database, encrypted or plain, or not at all? | It decides what a leak of the registry's database exposes. | Owner | #127, and a registry follow-up, not yet filed |
+| Is the token delivered as a plain Machine env variable or as a Fly secret? | It decides who can read the token from Fly. | Owner | #127, and a registry follow-up, not yet filed |
+| Should outside contributions need a CLA (or similar)? | Without one, the copyright holder cannot easily relicense or dual-license later, and App Store distribution of the native clients gets harder. | Owner | Accepting outside contributions |
+| How do we check the licenses of the Flutter app's third-party dependencies? | `cargo-deny` doesn't cover them, so a Dart dependency could bring in a disallowed license. | Owner | Nothing yet |
 
 ## Licensing
 
@@ -191,7 +234,9 @@ This rule applies as a standing step throughout the build, not just at the two b
 
 - A `LICENSE` file goes into the repo in PR 0 once the license is confirmed.
 
-**Open questions:**
+**Open questions:** a CLA, and a license check for the Flutter app's dependencies. Both are in [Open questions](#open-questions).
 
-- Whether to require a CLA (or similar) before accepting outside contributions. Without one, the copyright holder cannot easily relicense or dual-license later, and App Store distribution of the native clients gets harder.
-- Third-party license check for the Flutter app's dependencies. `cargo-deny` doesn't cover them.
+## Change log
+
+- 1 November 2026: last revision before this log.
+- 14 December 2026: Marked PRs 2–6, 8, 10 and 11 done. Split PR 12 into #143 and #144. Moved the coverage job from #70 to #142, after #62. Added a Status column and greyed done jobs in the graph. Added the hardening and follow-ups table. Put #127 on hold pending owner decisions. Added open questions.
