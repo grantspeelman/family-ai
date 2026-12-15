@@ -180,7 +180,7 @@ Real Fly needs a later job that waits for a Machine to start, since real Fly ret
 
 ## Hardening and follow-ups
 
-These jobs came out of reviews and are not part of the twelve PRs. `/factory next` takes the lowest-numbered unblocked job. #53 goes first. The follow-ups are unblocked now, so they run alongside or after #53. Once #53 merges, #62 takes priority again, because it has the lower number. #142–#144 come last, because they have higher numbers than the follow-ups and are blocked by #62.
+These jobs came out of reviews and are not part of the twelve PRs. `/factory next` takes the lowest-numbered unblocked job. #53 goes first. The follow-ups are unblocked now, so they run alongside or after #53. Once #53 merges, #62 takes priority again, because it has the lower number. #142–#144 are blocked by #62, so they wait for it. Once #62 merges, they come after any open follow-up numbered below #142, and before #146.
 
 | Issue | Job | Blocked by | Review | Status |
 | --- | --- | --- | --- | --- |
@@ -195,8 +195,11 @@ These jobs came out of reviews and are not part of the twelve PRs. `/factory nex
 | #118 | registry: README gaps for the account store | — | skim | open |
 | #126 | tidy-ups from the family app image job | — | skim | open |
 | #127 | family app: authenticate the notes endpoints | — | close read | needs-human |
+| #146 | CI: skip jobs a pull request does not touch | — | close read | open |
 
 #127 is on hold, labelled needs-human, until the owner answers the three decisions in its spec. They are listed under [Open questions](#open-questions).
+
+#146 is human-merged, because it changes `.github/workflows/`.
 
 ## Working notes: sizing and splitting PRs
 
@@ -240,3 +243,4 @@ This rule applies as a standing step throughout the build, not just at the two b
 
 - 1 November 2026: last revision before this log.
 - 14 December 2026: Marked PRs 2–6, 8, 10 and 11 done. Split PR 12 into #143 and #144. Moved the coverage job from #70 to #142, after #62. Added a Status column and greyed done jobs in the graph. Added the hardening and follow-ups table. Put #127 on hold pending owner decisions. Added open questions.
+- 15 December 2026: Added #146 (CI path filtering) to the follow-ups.
