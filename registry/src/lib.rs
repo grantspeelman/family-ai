@@ -4,16 +4,25 @@ pub mod accounts;
 pub mod cors;
 pub mod fly;
 pub mod provisioning;
+pub mod rate_limit;
 mod schema;
+
+use std::net::SocketAddr;
 
 use accounts::{AccountStore, StoreError};
 use async_graphql::{
     Context, EmptySubscription, Enum, ErrorExtensions, ID, Object, Schema, SimpleObject,
 };
-use async_graphql_axum::GraphQL;
-use axum::{Router, routing::get, routing::post_service};
+use async_graphql_axum::{GraphQLBatchRequest, GraphQLResponse, rejection::GraphQLRejection};
+use axum::{
+    Router,
+    extract::{ConnectInfo, FromRequest, Request, State},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
 use cors::AllowedOrigins;
 use provisioning::Provisioner;
+use rate_limit::{Client, RateLimiter};
 
 /// The root of every GraphQL query.
 pub struct Query;
@@ -128,20 +137,34 @@ impl Mutation {
     /// whitespace is trimmed from both. The account comes back as
     /// `PROVISIONING` while its family app is set up in the background; poll
     /// `accountStatus` for the outcome. Errors carry `extensions.code`:
-    /// `INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200 characters),
-    /// `PROVISIONING_UNAVAILABLE` (the registry has no Fly API configured),
-    /// `PROVISIONING_BUSY` (3 accounts are already provisioning; nothing is
-    /// stored, try again later), `ACCOUNT_LIMIT_REACHED` (the registry
-    /// already holds 5 accounts, whatever their status; nothing is stored),
-    /// `EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`. They are checked
-    /// in that order, so a full registry reports `ACCOUNT_LIMIT_REACHED` even
-    /// for a taken email.
+    /// `RATE_LIMITED` (this client has made too many calls, 10 per 15 minutes
+    /// by default, whatever their outcome; nothing is stored, try again
+    /// later), `INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200
+    /// characters), `PROVISIONING_UNAVAILABLE` (the registry has no Fly API
+    /// configured), `PROVISIONING_BUSY` (3 accounts are already provisioning;
+    /// nothing is stored, try again later), `ACCOUNT_LIMIT_REACHED` (the
+    /// registry already holds 5 accounts, whatever their status; nothing is
+    /// stored), `EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`. They are
+    /// checked in that order, so a rate-limited call reports `RATE_LIMITED`
+    /// whatever its inputs, and a full registry reports
+    /// `ACCOUNT_LIMIT_REACHED` even for a taken email.
     async fn create_account(
         &self,
         ctx: &Context<'_>,
         email: String,
         family_name: String,
     ) -> async_graphql::Result<Account> {
+        // First, so every call counts, including ones that fail validation
+        // or find the email taken, and a refused call takes no provisioning
+        // slot and touches no store.
+        let limiter = ctx.data::<RateLimiter>().map_err(|_| internal_error())?;
+        let client = ctx.data::<Client>().copied().unwrap_or(Client::Unknown);
+        if !limiter.check(client) {
+            return Err(coded_error(
+                "Too many attempts. Try again later.",
+                "RATE_LIMITED",
+            ));
+        }
         let email = email.trim();
         let family_name = family_name.trim();
         // Messages never include the inputs, which are personal data.
@@ -226,12 +249,25 @@ fn is_valid_email(email: &str) -> bool {
 pub type RegistrySchema = Schema<Query, Mutation, EmptySubscription>;
 
 /// Builds the GraphQL schema, with `store` and `provisioner` as shared data
-/// for the resolvers. Without a provisioner, `createAccount` returns
-/// `PROVISIONING_UNAVAILABLE` and stores nothing.
+/// for the resolvers and the default `createAccount` rate limit. Without a
+/// provisioner, `createAccount` returns `PROVISIONING_UNAVAILABLE` and stores
+/// nothing.
 pub fn schema(store: AccountStore, provisioner: Option<Provisioner>) -> RegistrySchema {
+    schema_with_rate_limit(store, provisioner, RateLimiter::default())
+}
+
+/// Builds the GraphQL schema as [`schema`] does, with `limiter` as the
+/// `createAccount` rate limit. Requests run on the schema directly carry no
+/// [`Client`], so they all share the [`Client::Unknown`] count.
+pub fn schema_with_rate_limit(
+    store: AccountStore,
+    provisioner: Option<Provisioner>,
+    limiter: RateLimiter,
+) -> RegistrySchema {
     Schema::build(Query, Mutation, EmptySubscription)
         .data(store)
         .data(provisioner)
+        .data(limiter)
         .finish()
 }
 
@@ -247,7 +283,21 @@ pub fn app_with_cors(
     provisioner: Option<Provisioner>,
     allowed: AllowedOrigins,
 ) -> Router {
-    let graphql = post_service(GraphQL::new(schema(store, provisioner)));
+    app_with_rate_limit(store, provisioner, allowed, RateLimiter::default())
+}
+
+/// Builds the HTTP app as [`app_with_cors`] does, with `limiter` as the
+/// `createAccount` rate limit. Serve it with connect info, so callers without
+/// a `Fly-Client-IP` header are counted by their peer address; without either,
+/// all callers share one count.
+pub fn app_with_rate_limit(
+    store: AccountStore,
+    provisioner: Option<Provisioner>,
+    allowed: AllowedOrigins,
+    limiter: RateLimiter,
+) -> Router {
+    let schema = schema_with_rate_limit(store, provisioner, limiter);
+    let graphql = post(graphql_handler);
     // On the route, not the router, so other paths get no CORS headers. A
     // method router's layer also wraps its 405 fallback, so it sees OPTIONS.
     let graphql = match allowed.layer() {
@@ -257,4 +307,22 @@ pub fn app_with_cors(
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/graphql", graphql)
+        .with_state(schema)
+}
+
+/// Runs a GraphQL request, or a batch of them, with the caller's [`Client`]
+/// as request data for the rate limit.
+async fn graphql_handler(State(schema): State<RegistrySchema>, request: Request) -> Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| *peer);
+    let client = Client::from_request(request.headers(), peer);
+    match GraphQLBatchRequest::<GraphQLRejection>::from_request(request, &()).await {
+        Ok(batch) => {
+            GraphQLResponse::from(schema.execute_batch(batch.into_inner().data(client)).await)
+                .into_response()
+        }
+        Err(rejection) => rejection.into_response(),
+    }
 }

@@ -46,6 +46,7 @@ Errors come back as GraphQL errors with `data` null and a stable `extensions.cod
 
 | Code | When |
 | --- | --- |
+| `RATE_LIMITED` | This client has made too many `createAccount` calls: 10 per 15 minutes by default, counting every call whatever its outcome. Nothing is stored and no provisioning starts. Try again later. |
 | `INVALID_EMAIL` | Not exactly one `@`, nothing before it, no `.` inside the domain (not first or last), any whitespace, or over 254 characters. |
 | `INVALID_FAMILY_NAME` | Empty after trimming, or over 200 characters. |
 | `PROVISIONING_UNAVAILABLE` | `FLY_API_HOSTNAME` is not set, so the registry cannot provision. Nothing is stored. |
@@ -54,7 +55,9 @@ Errors come back as GraphQL errors with `data` null and a stable `extensions.cod
 | `EMAIL_TAKEN` | Another account has this email, ignoring letter case. |
 | `INTERNAL` | Any other failure. The message is generic. |
 
-The checks run in the order of the table: input first, then whether provisioning is configured, then a provisioning slot, and last the store's insert, which checks the account limit and then the email. So a full registry answers `ACCOUNT_LIMIT_REACHED` even for a taken email.
+The checks run in the order of the table: the rate limit first, then input, then whether provisioning is configured, then a provisioning slot, and last the store's insert, which checks the account limit and then the email. So a rate-limited call answers `RATE_LIMITED` whatever its inputs, and a full registry answers `ACCOUNT_LIMIT_REACHED` even for a taken email.
+
+**The rate limit.** Each client may call `createAccount` 10 times in a 15-minute window that starts with its first call (`DEFAULT_MAX_CALLS` and `DEFAULT_WINDOW` in `src/rate_limit.rs`). Without it, `EMAIL_TAKEN` would let anyone test many emails quickly. Every call counts, including ones that fail validation or find the email taken, and each `createAccount` in a request or a batch counts on its own. A client is its IP address: the `Fly-Client-IP` header when it holds one, which Fly's proxy sets, and otherwise the connection's peer address. The header is only trustworthy behind Fly's proxy, because a caller that reaches the registry directly can set it. The counts live in memory, per registry process, and a restart clears them. Ended windows are dropped, and at most 10,000 clients are tracked at once: while that many have open windows, a new client gets `RATE_LIMITED` until one ends. Tests build the app with `app_with_rate_limit` to set a small limit and their own clock.
 
 **The account limit.** The registry holds at most 5 accounts (`MAX_ACCOUNTS` in `src/accounts.rs`), counting every account whatever its status: provisioning, ready or failed. The limit is fixed while the experiment runs, and nothing frees capacity yet. The store counts and inserts in one transaction that holds the database's write lock, so concurrent calls cannot pass the limit.
 
