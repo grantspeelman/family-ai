@@ -412,6 +412,7 @@ async fn create_machine_with_no_optional_field_matches_the_spec() {
 }
 
 #[test]
+#[should_panic(expected = "does not declare")]
 fn a_misnamed_field_is_rejected() {
     let body = json!({"app_name": "fam-1", "org_slug": "personal"});
     let pointer = request_pointer(APPS);
@@ -419,8 +420,7 @@ fn a_misnamed_field_is_rejected() {
         undeclared(schema_at(&pointer), &body, ""),
         vec!["/app_name".to_owned()]
     );
-    let result = std::panic::catch_unwind(|| assert_request_matches(APPS, &body));
-    assert!(result.is_err());
+    assert_request_matches(APPS, &body);
 }
 
 #[test]
