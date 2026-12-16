@@ -63,6 +63,13 @@ setup() {
     [[ "$output" == *"could not read"* ]]
 }
 
+@test "a family app pin that cannot be read fails" {
+    printf 'FROM rust:latest AS build\n' > "$FIXTURE/family-app/Dockerfile"
+    run "$CHECK" "$FIXTURE"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not read"* ]]
+}
+
 @test "a missing file fails" {
     rm "$FIXTURE/Cargo.toml"
     run "$CHECK" "$FIXTURE"

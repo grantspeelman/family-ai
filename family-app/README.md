@@ -127,7 +127,7 @@ docker run --rm -p 127.0.0.1:8080:8080 family-ai-family-app
 
 The image is for production only: the build stage compiles the family app with the Rust image named in the Dockerfile, and the final stage holds only the binary on `debian:trixie-slim`. A new workspace crate needs no change to the Dockerfile; its `members` stage works as in `registry/Dockerfile`, whose header explains it.
 
-The image listens on `0.0.0.0:8080` inside the container (`FAMILY_APP_ADDR`) and runs as UID 10001. It sets `FAMILY_APP_DATA_DIR=/data`, and `/data` is owned by UID 10001, so the container starts with no other flags. There is no volume, so the database is lost with the container unless you mount one at `/data`. `docker stop` sends SIGTERM, and the app, which runs as PID 1, stops cleanly.
+The image listens on `0.0.0.0:8080` inside the container (`FAMILY_APP_ADDR`) and runs as UID 10001. It sets `FAMILY_APP_DATA_DIR=/data`, and `/data` is owned by UID 10001, so the container starts with no other flags. There is no volume, so the database is lost with the container unless you mount one at `/data`. A named volume takes the ownership of `/data` from the image; a host bind mount at `/data` must be writable by UID 10001. `docker stop` sends SIGTERM, and the app, which runs as PID 1, stops cleanly.
 
 ## Tests
 

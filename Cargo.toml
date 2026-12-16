@@ -1,6 +1,7 @@
 # Cargo workspace for the Rust code in this repo. Each member is a crate in its
 # own directory; add new ones to `members`. This is the only list of members:
-# registry/Dockerfile finds them itself, so it needs no change.
+# registry/Dockerfile and family-app/Dockerfile find them themselves, so neither
+# needs a change.
 [workspace]
 members = ["family-app", "fly-mock", "registry"]
 resolver = "3"
@@ -10,6 +11,7 @@ edition = "2024"
 license = "AGPL-3.0-only"
 # Bump together with RUST_VERSION in .devcontainer/Dockerfile, the rust tags in
 # registry/Dockerfile and family-app/Dockerfile, and channel in rust-toolchain.toml.
-# .devcontainer/rust-version-check.sh fails CI if the Dockerfiles and this value
-# differ; it does not check rust-toolchain.toml yet.
+# .devcontainer/rust-version-check.sh fails CI if any of the three Dockerfiles
+# (the dev container, registry and family app images) and this value differ;
+# it does not check rust-toolchain.toml yet.
 rust-version = "1.93"

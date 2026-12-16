@@ -9,6 +9,7 @@
 app/.dart_tool
 app/build
 # Local agent worktrees and factory scratch files: copies of the repo that
-# registry/Dockerfile, which copies the whole context, does not need.
+# registry/Dockerfile and family-app/Dockerfile, which copy the whole context,
+# do not need.
 .claude/worktrees
 .factory-tmp
