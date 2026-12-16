@@ -5,21 +5,11 @@
 //! family app per Machine, so they build that binary first, and stop the mock
 //! with SIGTERM, because it can't stop its family apps on a SIGKILL.
 
-use std::{
-    collections::BTreeMap,
-    ffi::OsString,
-    net::IpAddr,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, ffi::OsString, net::IpAddr};
 
 use axum::{
     Router,
-    body::Bytes,
-    extract::{Request, State},
-    http::{
-        StatusCode,
-        header::{AUTHORIZATION, LOCATION},
-    },
+    http::{StatusCode, header::LOCATION},
 };
 use registry::fly::{
     CreateMachineRequest, CreateVolumeRequest, FlyClient, FlyConfig, FlyError, MachineConfig, Mount,
@@ -27,6 +17,8 @@ use registry::fly::{
 use serde_json::{Value, json};
 
 mod common;
+
+use common::{Log, Reply};
 
 const TOKEN: &str = "test-token-abc123";
 const MACHINE_BODY: &str = r#"{"id":"m1","name":"n","state":"created","region":"r",
@@ -37,45 +29,11 @@ fn client(base_url: &str, token: Option<&str>) -> FlyClient {
     FlyClient::new(config).unwrap()
 }
 
-#[derive(Debug)]
-struct Seen {
-    path: String,
-    authorization: Option<String>,
-    body: Bytes,
-}
-
-type Log = Arc<Mutex<Vec<Seen>>>;
-
-/// Starts a server that answers everything with `status` and `body`, recording
-/// each request. Returns its base URL and the record.
-async fn stub(status: u16, body: &'static str) -> (String, Log) {
-    async fn handle(
-        State((status, body, log)): State<(u16, &'static str, Log)>,
-        request: Request,
-    ) -> (StatusCode, &'static str) {
-        let (parts, request_body) = request.into_parts();
-        let bytes = axum::body::to_bytes(request_body, usize::MAX)
-            .await
-            .unwrap();
-        log.lock().unwrap().push(Seen {
-            path: parts.uri.path().to_owned(),
-            authorization: parts
-                .headers
-                .get(AUTHORIZATION)
-                .map(|value| value.to_str().unwrap().to_owned()),
-            body: bytes,
-        });
-        (StatusCode::from_u16(status).unwrap(), body)
-    }
-
-    let log = Log::default();
-    let app = Router::new()
-        .fallback(handle)
-        .with_state((status, body, log.clone()));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (format!("http://{addr}"), log)
+/// Starts a stub that answers everything with `status` and `body`. Returns
+/// its base URL and the record of requests.
+async fn replying(status: u16, body: &str) -> (String, Log) {
+    let body = body.to_owned();
+    common::stub(move |_| Reply::With(status, body.clone())).await
 }
 
 fn volume_request() -> CreateVolumeRequest {
@@ -185,7 +143,7 @@ async fn a_taken_app_name_on_the_mock_is_an_api_error() {
 
 #[tokio::test]
 async fn a_500_in_fly_error_shape_keeps_status_and_message() {
-    let (base, _) = stub(500, r#"{"error": "boom"}"#).await;
+    let (base, _) = replying(500, r#"{"error": "boom"}"#).await;
     match client(&base, None).create_app("a", "o").await.unwrap_err() {
         FlyError::Api { status, message } => {
             assert_eq!(status, 500);
@@ -197,7 +155,7 @@ async fn a_500_in_fly_error_shape_keeps_status_and_message() {
 
 #[tokio::test]
 async fn a_500_with_a_non_json_body_is_still_an_api_error() {
-    let (base, _) = stub(500, "<html>bad gateway</html>").await;
+    let (base, _) = replying(500, "<html>bad gateway</html>").await;
     let error = client(&base, None).create_app("a", "o").await.unwrap_err();
     assert!(
         matches!(error, FlyError::Api { status: 500, .. }),
@@ -207,7 +165,7 @@ async fn a_500_with_a_non_json_body_is_still_an_api_error() {
 
 #[tokio::test]
 async fn a_redirect_is_an_api_error_and_is_not_followed() {
-    let (target, target_log) = stub(200, "").await;
+    let (target, target_log) = replying(200, "").await;
     let location = format!("{target}/elsewhere");
     let app =
         Router::new().fallback(move || async move { (StatusCode::FOUND, [(LOCATION, location)]) });
@@ -229,7 +187,7 @@ async fn a_redirect_is_an_api_error_and_is_not_followed() {
 
 #[tokio::test]
 async fn an_app_name_that_is_not_a_path_segment_is_rejected_without_a_request() {
-    let (base, log) = stub(200, MACHINE_BODY).await;
+    let (base, log) = replying(200, MACHINE_BODY).await;
     let fly = client(&base, None);
 
     for name in ["", ".", ".."] {
@@ -264,14 +222,14 @@ fn an_invalid_hostname_error_names_the_variable_and_an_example_but_not_the_value
 
 #[tokio::test]
 async fn an_empty_error_message_leaves_no_trailing_separator() {
-    let (base, _) = stub(500, "not json").await;
+    let (base, _) = replying(500, "not json").await;
     let error = client(&base, None).create_app("a", "o").await.unwrap_err();
     assert_eq!(error.to_string(), "Fly API returned 500");
 }
 
 #[tokio::test]
 async fn a_200_that_is_not_a_machine_is_a_decode_error() {
-    let (base, _) = stub(200, r#"{"not": "a machine"}"#).await;
+    let (base, _) = replying(200, r#"{"not": "a machine"}"#).await;
     let error = client(&base, None)
         .create_machine("a", &bare_machine_request())
         .await
@@ -284,7 +242,7 @@ async fn response_fields_the_client_does_not_list_are_ignored() {
     let body = r#"{"id":"m1","name":"n","state":"created","region":"r","private_ip":"fdaa::1",
         "instance_id":"x","config":{"image":"i","guest":{"cpus":1},
         "mounts":[{"volume":"v","path":"/d","size_gb":1}]}}"#;
-    let (base, _) = stub(200, body).await;
+    let (base, _) = replying(200, body).await;
     let machine = client(&base, None)
         .create_machine("a", &bare_machine_request())
         .await
@@ -309,7 +267,7 @@ async fn a_closed_port_is_a_transport_error() {
 
 #[tokio::test]
 async fn a_token_is_sent_as_a_bearer_header_on_every_call() {
-    let (base, log) = stub(200, MACHINE_BODY).await;
+    let (base, log) = replying(200, MACHINE_BODY).await;
     let fly = client(&base, Some(TOKEN));
 
     fly.create_app("a", "o").await.unwrap();
@@ -328,7 +286,7 @@ async fn a_token_is_sent_as_a_bearer_header_on_every_call() {
 
 #[tokio::test]
 async fn without_a_token_no_authorization_header_is_sent() {
-    let (base, log) = stub(200, MACHINE_BODY).await;
+    let (base, log) = replying(200, MACHINE_BODY).await;
     let fly = client(&base, None);
 
     fly.create_app("a", "o").await.unwrap();
@@ -361,7 +319,7 @@ async fn the_token_is_not_in_debug_or_error_text() {
         (200, "x"),
         (200, WRONG_TYPE),
     ] {
-        let (base, _) = stub(status, body).await;
+        let (base, _) = replying(status, body).await;
         let fly = client(&base, Some(TOKEN));
         errors.push(fly.create_volume("a", &volume_request()).await.unwrap_err());
     }
@@ -425,7 +383,7 @@ fn the_config_reads_both_environment_variables() {
 
 #[tokio::test]
 async fn a_trailing_slash_gives_the_same_request_paths() {
-    let (base, log) = stub(200, MACHINE_BODY).await;
+    let (base, log) = replying(200, MACHINE_BODY).await;
     for base in [base.clone(), format!("{base}/")] {
         let fly = client(&base, None);
         fly.create_app("a", "o").await.unwrap();
@@ -444,7 +402,7 @@ async fn a_trailing_slash_gives_the_same_request_paths() {
 
 #[tokio::test]
 async fn an_app_name_cannot_change_the_request_path() {
-    let (base, log) = stub(200, MACHINE_BODY).await;
+    let (base, log) = replying(200, MACHINE_BODY).await;
     let fly = client(&base, None);
     let _ = fly.create_volume("../x?y", &volume_request()).await;
 
@@ -454,7 +412,7 @@ async fn an_app_name_cannot_change_the_request_path() {
 
 #[tokio::test]
 async fn request_bodies_use_flys_field_names_and_leave_out_unset_fields() {
-    let (base, log) = stub(200, MACHINE_BODY).await;
+    let (base, log) = replying(200, MACHINE_BODY).await;
     let fly = client(&base, None);
 
     fly.create_app("a", "o").await.unwrap();

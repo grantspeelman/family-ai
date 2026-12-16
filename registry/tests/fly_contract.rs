@@ -5,19 +5,17 @@
 //! The client talks to a small stub server on `127.0.0.1` that records each
 //! request's method, path and body as sent. No `fly-mock` process runs.
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::LazyLock;
 
-use axum::{
-    Router,
-    body::Bytes,
-    extract::{Request, State},
-    http::StatusCode,
-};
 use jsonschema::Validator;
 use registry::fly::{
     CreateMachineRequest, CreateVolumeRequest, FlyClient, FlyConfig, FlyError, MachineConfig, Mount,
 };
 use serde_json::{Value, json};
+
+mod common;
+
+use common::{Log, Reply};
 
 static SPEC: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../fly-mock/tests/fixtures/openapi.json"))
@@ -206,36 +204,12 @@ struct Sent {
     body: Value,
 }
 
-type Log = Arc<Mutex<Vec<(String, String, Bytes)>>>;
-
-/// Starts a server on `127.0.0.1` that answers everything with `status` and
-/// `body`, recording each request's method, path and body as sent.
-async fn stub(status: u16, body: Value) -> (FlyClient, Log) {
-    async fn handle(
-        State((status, body, log)): State<(u16, String, Log)>,
-        request: Request,
-    ) -> (StatusCode, [(&'static str, &'static str); 1], String) {
-        let method = request.method().to_string();
-        let path = request.uri().path().to_owned();
-        let bytes = axum::body::to_bytes(request.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        log.lock().unwrap().push((method, path, bytes));
-        (
-            StatusCode::from_u16(status).unwrap(),
-            [("content-type", "application/json")],
-            body,
-        )
-    }
-
-    let log = Log::default();
-    let app = Router::new()
-        .fallback(handle)
-        .with_state((status, body.to_string(), log.clone()));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let config = FlyConfig::new(&format!("http://{addr}"), None).unwrap();
+/// Starts a stub on `127.0.0.1` that answers everything with `status` and
+/// `body` as JSON, recording each request as sent. Returns a client for it.
+async fn client_replying(status: u16, body: Value) -> (FlyClient, Log) {
+    let body = body.to_string();
+    let (base_url, log) = common::stub(move |_| Reply::Json(status, body.clone())).await;
+    let config = FlyConfig::new(&base_url, None).unwrap();
     (FlyClient::new(config).unwrap(), log)
 }
 
@@ -244,11 +218,11 @@ async fn stub(status: u16, body: Value) -> (FlyClient, Log) {
 fn sent(log: &Log) -> Sent {
     let requests = log.lock().unwrap();
     assert_eq!(requests.len(), 1, "expected one request");
-    let (method, path, bytes) = &requests[0];
+    let request = &requests[0];
     Sent {
-        method: method.clone(),
-        path: path.clone(),
-        body: serde_json::from_slice(bytes).expect("request body is JSON"),
+        method: request.method.clone(),
+        path: request.path.clone(),
+        body: serde_json::from_slice(&request.body).expect("request body is JSON"),
     }
 }
 
@@ -308,7 +282,7 @@ async fn create_app_sends_a_create_app_request() {
     );
     let sample = app_sample();
     assert_valid(&response_pointer(APPS, 201), &sample);
-    let (client, log) = stub(201, sample).await;
+    let (client, log) = client_replying(201, sample).await;
 
     client.create_app("fam-1", "personal").await.unwrap();
 
@@ -326,7 +300,7 @@ async fn create_app_error_response_gives_api_error() {
     let sample = json!({"error": "app name is taken", "status": "name_taken"});
     assert_valid(&response_pointer(APPS, 422), &sample);
     assert_valid("/components/schemas/ErrorResponse", &sample);
-    let (client, _log) = stub(422, sample).await;
+    let (client, _log) = client_replying(422, sample).await;
 
     let error = client.create_app("fam-1", "personal").await.unwrap_err();
 
@@ -343,7 +317,7 @@ async fn create_app_error_response_gives_api_error() {
 async fn create_volume_matches_the_spec() {
     let sample = volume_sample();
     assert_valid(&response_pointer(VOLUMES, 200), &sample);
-    let (client, log) = stub(200, sample).await;
+    let (client, log) = client_replying(200, sample).await;
     let request = CreateVolumeRequest {
         name: "data".into(),
         region: "jnb".into(),
@@ -366,7 +340,7 @@ async fn create_volume_matches_the_spec() {
 async fn create_machine_with_every_optional_field_matches_the_spec() {
     let sample = machine_sample();
     assert_valid(&response_pointer(MACHINES, 200), &sample);
-    let (client, log) = stub(200, sample).await;
+    let (client, log) = client_replying(200, sample).await;
     let request = full_machine_request();
 
     let machine = client.create_machine("fam-1", &request).await.unwrap();
@@ -388,7 +362,7 @@ async fn create_machine_with_every_optional_field_matches_the_spec() {
 
 #[tokio::test]
 async fn create_machine_with_no_optional_field_matches_the_spec() {
-    let (client, log) = stub(200, machine_sample()).await;
+    let (client, log) = client_replying(200, machine_sample()).await;
     let request = CreateMachineRequest {
         name: None,
         region: None,

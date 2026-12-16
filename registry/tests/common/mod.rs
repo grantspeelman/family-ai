@@ -21,6 +21,7 @@ use axum::{
     body::{Body, Bytes},
     extract::{Request, State},
     http::{Method, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use http_body_util::BodyExt;
 use registry::{
@@ -175,44 +176,56 @@ pub async fn graphql(app: Router, query: &str, variables: Value) -> Value {
 /// A request a stub saw.
 #[derive(Debug, Clone)]
 pub struct Seen {
+    pub method: String,
     pub path: String,
+    pub authorization: Option<String>,
     pub body: Bytes,
 }
 
 pub type Log = Arc<Mutex<Vec<Seen>>>;
 
-/// How a stub answers one request: a status and a body, never, or a status
-/// and a body once the gate is open.
+/// How a stub answers one request: a status and a body, the same with a JSON
+/// content type, never, or a status and a body once the gate is open.
 #[derive(Clone)]
 pub enum Reply {
     With(u16, String),
+    Json(u16, String),
     Never,
     Gated(Arc<AtomicBool>, u16, String),
 }
 
-/// Starts a server that records each request and answers it with `reply`,
-/// given the request's path. Returns its base URL and the record.
+/// Starts a server on `127.0.0.1` that records each request and answers it
+/// with `reply`, given the request's path. Returns its base URL and the record.
 pub async fn stub(reply: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (String, Log) {
     type Replier = Arc<dyn Fn(&str) -> Reply + Send + Sync>;
-    async fn handle(
-        State((reply, log)): State<(Replier, Log)>,
-        request: Request,
-    ) -> (StatusCode, String) {
+    async fn handle(State((reply, log)): State<(Replier, Log)>, request: Request) -> Response {
         let (parts, body) = request.into_parts();
         let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         let path = parts.uri.path().to_owned();
         log.lock().unwrap().push(Seen {
+            method: parts.method.to_string(),
             path: path.clone(),
+            authorization: parts
+                .headers
+                .get(header::AUTHORIZATION)
+                .map(|value| value.to_str().unwrap().to_owned()),
             body,
         });
+        let status = |code| StatusCode::from_u16(code).unwrap();
         match reply(&path) {
-            Reply::With(status, body) => (StatusCode::from_u16(status).unwrap(), body),
+            Reply::With(code, body) => (status(code), body).into_response(),
+            Reply::Json(code, body) => (
+                status(code),
+                [(header::CONTENT_TYPE, "application/json")],
+                body,
+            )
+                .into_response(),
             Reply::Never => std::future::pending().await,
-            Reply::Gated(open, status, body) => {
+            Reply::Gated(open, code, body) => {
                 while !open.load(Ordering::SeqCst) {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                (StatusCode::from_u16(status).unwrap(), body)
+                (status(code), body).into_response()
             }
         }
     }
