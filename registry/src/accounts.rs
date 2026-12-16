@@ -41,6 +41,10 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The environment variable that holds the database path.
 pub const DB_PATH_VAR: &str = "REGISTRY_DB_PATH";
 
+/// The most accounts the registry holds, whatever their status. Fixed while
+/// the experiment runs; [`AccountStore::create`] refuses any more.
+pub const MAX_ACCOUNTS: i64 = 5;
+
 /// The constraint SQLite names when an email is already taken.
 const EMAIL_CONSTRAINT: &str = "accounts.email_key";
 
@@ -128,6 +132,8 @@ pub struct Account {
 pub enum StoreError {
     /// Another account already has this email, ignoring letter case.
     DuplicateEmail,
+    /// [`MAX_ACCOUNTS`] accounts are already stored.
+    AccountLimitReached,
     /// The schema could not be brought up to date.
     Migration(Box<dyn Error + Send + Sync>),
     /// Any other database failure, including the connection pool's.
@@ -138,6 +144,9 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DuplicateEmail => f.write_str("an account with this email already exists"),
+            Self::AccountLimitReached => {
+                write!(f, "the account limit of {MAX_ACCOUNTS} is reached")
+            }
             Self::Migration(error) => write!(f, "account database migration failed: {error}"),
             Self::Database(error) => write!(f, "account database error: {error}"),
         }
@@ -147,7 +156,7 @@ impl fmt::Display for StoreError {
 impl Error for StoreError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::DuplicateEmail => None,
+            Self::DuplicateEmail | Self::AccountLimitReached => None,
             Self::Migration(error) => Some(error.as_ref()),
             Self::Database(error) => Some(error.as_ref()),
         }
@@ -208,8 +217,15 @@ impl AccountStore {
         Ok(store)
     }
 
-    /// Creates an account, or returns [`StoreError::DuplicateEmail`] if the
-    /// email is taken. Both values are stored exactly as given.
+    /// Creates an account. Returns [`StoreError::AccountLimitReached`] if
+    /// [`MAX_ACCOUNTS`] accounts already exist, checked first, so a taken
+    /// email in a full store gets that too; otherwise
+    /// [`StoreError::DuplicateEmail`] if the email is taken. Both values are
+    /// stored exactly as given.
+    ///
+    /// The count and the insert share one immediate transaction, which holds
+    /// the database's write lock throughout, so concurrent calls cannot pass
+    /// the limit.
     pub async fn create(&self, email: &str, family_name: &str) -> Result<Account, StoreError> {
         let row = (
             accounts::email.eq(email.to_owned()),
@@ -217,13 +233,20 @@ impl AccountStore {
             accounts::family_name.eq(family_name.to_owned()),
             accounts::status.eq(Status::Provisioning),
         );
-        self.run(move |conn| {
-            diesel::insert_into(accounts::table)
-                .values(row)
-                .returning(Account::as_returning())
-                .get_result(conn)
+        self.run_raw(move |conn| {
+            conn.immediate_transaction(|conn| {
+                let stored: i64 = accounts::table.count().get_result(conn)?;
+                if stored >= MAX_ACCOUNTS {
+                    return Err(StoreError::AccountLimitReached);
+                }
+                Ok(diesel::insert_into(accounts::table)
+                    .values(row)
+                    .returning(Account::as_returning())
+                    .get_result(conn)?)
+            })
         })
         .await
+        .map_err(StoreError::Database)?
     }
 
     /// Fetches an account by id, or `None` if there is no such account.

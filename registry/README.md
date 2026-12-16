@@ -50,8 +50,13 @@ Errors come back as GraphQL errors with `data` null and a stable `extensions.cod
 | `INVALID_FAMILY_NAME` | Empty after trimming, or over 200 characters. |
 | `PROVISIONING_UNAVAILABLE` | `FLY_API_HOSTNAME` is not set, so the registry cannot provision. Nothing is stored. |
 | `PROVISIONING_BUSY` | 3 accounts are already provisioning, the most allowed at once. The call is rejected, not queued, and nothing is stored. Try again later. |
+| `ACCOUNT_LIMIT_REACHED` | The registry already holds 5 accounts, the most it allows. Nothing is stored and no provisioning starts. |
 | `EMAIL_TAKEN` | Another account has this email, ignoring letter case. |
 | `INTERNAL` | Any other failure. The message is generic. |
+
+The checks run in the order of the table: input first, then whether provisioning is configured, then a provisioning slot, and last the store's insert, which checks the account limit and then the email. So a full registry answers `ACCOUNT_LIMIT_REACHED` even for a taken email.
+
+**The account limit.** The registry holds at most 5 accounts (`MAX_ACCOUNTS` in `src/accounts.rs`), counting every account whatever its status: provisioning, ready or failed. The limit is fixed while the experiment runs, and nothing frees capacity yet. The store counts and inserts in one transaction that holds the database's write lock, so concurrent calls cannot pass the limit.
 
 ### accountStatus
 
@@ -89,7 +94,7 @@ REGISTRY_DB_PATH=target/registry.db REGISTRY_ALLOWED_ORIGINS=http://localhost:50
 
 `createAccount` stores the account as `PROVISIONING` and returns. A background task then calls the Fly API: create the app, create the volume, then create the Machine with that volume mounted at `/data`.
 
-At most 3 accounts provision at the same time. `createAccount` takes one of the 3 slots after checking its input and before storing the account; with none free it returns `PROVISIONING_BUSY` at once. The task holds its slot until it ends, whether the account is ready, failed or timed out, or the task panics. A call that fails after taking a slot, such as with `EMAIL_TAKEN`, frees it straight away.
+At most 3 accounts provision at the same time. `createAccount` takes one of the 3 slots after checking its input and before storing the account; with none free it returns `PROVISIONING_BUSY` at once. The task holds its slot until it ends, whether the account is ready, failed or timed out, or the task panics. A call that fails after taking a slot, such as with `ACCOUNT_LIMIT_REACHED` or `EMAIL_TAKEN`, frees it straight away.
 
 | Status | Meaning |
 | --- | --- |

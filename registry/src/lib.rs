@@ -131,8 +131,11 @@ impl Mutation {
     /// `INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200 characters),
     /// `PROVISIONING_UNAVAILABLE` (the registry has no Fly API configured),
     /// `PROVISIONING_BUSY` (3 accounts are already provisioning; nothing is
-    /// stored, try again later), `EMAIL_TAKEN` (ignoring letter case) or
-    /// `INTERNAL`.
+    /// stored, try again later), `ACCOUNT_LIMIT_REACHED` (the registry
+    /// already holds 5 accounts, whatever their status; nothing is stored),
+    /// `EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`. They are checked
+    /// in that order, so a full registry reports `ACCOUNT_LIMIT_REACHED` even
+    /// for a taken email.
     async fn create_account(
         &self,
         ctx: &Context<'_>,
@@ -165,7 +168,8 @@ impl Mutation {
             ));
         };
         // Taken before the account is stored, so a busy call stores nothing.
-        // Any error below drops the slot, which frees it.
+        // Any error below, including the account limit, drops the slot, which
+        // frees it at once.
         let Some(slot) = provisioner.try_reserve() else {
             return Err(coded_error(
                 "Too many accounts are being set up right now. Try again later.",
@@ -178,6 +182,10 @@ impl Mutation {
                 provisioner.spawn(store.clone(), account.id, slot);
                 Ok(account.into())
             }
+            Err(StoreError::AccountLimitReached) => Err(coded_error(
+                "New accounts are not being accepted right now.",
+                "ACCOUNT_LIMIT_REACHED",
+            )),
             Err(StoreError::DuplicateEmail) => Err(coded_error(
                 "An account with this email already exists.",
                 "EMAIL_TAKEN",

@@ -70,8 +70,11 @@ type Mutation {
 	`INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200 characters),
 	`PROVISIONING_UNAVAILABLE` (the registry has no Fly API configured),
 	`PROVISIONING_BUSY` (3 accounts are already provisioning; nothing is
-	stored, try again later), `EMAIL_TAKEN` (ignoring letter case) or
-	`INTERNAL`.
+	stored, try again later), `ACCOUNT_LIMIT_REACHED` (the registry
+	already holds 5 accounts, whatever their status; nothing is stored),
+	`EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`. They are checked
+	in that order, so a full registry reports `ACCOUNT_LIMIT_REACHED` even
+	for a taken email.
 	"""
 	createAccount(email: String!, familyName: String!): Account!
 }
