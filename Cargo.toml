@@ -2,7 +2,7 @@
 # own directory; add new ones to `members`. This is the only list of members:
 # registry/Dockerfile finds them itself, so it needs no change.
 [workspace]
-members = ["family-app", "fly-mock", "registry"]
+members = ["e2e", "family-app", "fly-mock", "registry"]
 resolver = "3"
 
 [workspace.package]

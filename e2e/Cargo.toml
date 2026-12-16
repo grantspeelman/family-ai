@@ -1,0 +1,19 @@
+[package]
+name = "e2e"
+version = "0.1.0"
+description = "End-to-end tests: the Flutter app in Chrome against the real services"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# Test-only: a library for the tests in tests/, no binary and no doc tests.
+doctest = false
+
+# Declared for the tests in tests/ that talk to the services directly, such as
+# the account round trip (#62). reqwest has the registry's version and features.
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

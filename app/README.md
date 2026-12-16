@@ -68,3 +68,5 @@ kill %1
 ```
 
 `--no-sandbox` is there because Chrome's sandbox needs privileges a container lacks. Only use it for this app's own pages.
+
+`integration_test/account_round_trip_test.dart` is the end-to-end test: it needs the real registry, Fly mock and family app, so the `e2e` crate starts them and runs it, and the `app` job does not. `e2e/README.md` explains how to run it.
