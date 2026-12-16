@@ -49,6 +49,7 @@ Errors come back as GraphQL errors with `data` null and a stable `extensions.cod
 | `INVALID_EMAIL` | Not exactly one `@`, nothing before it, no `.` inside the domain (not first or last), any whitespace, or over 254 characters. |
 | `INVALID_FAMILY_NAME` | Empty after trimming, or over 200 characters. |
 | `PROVISIONING_UNAVAILABLE` | `FLY_API_HOSTNAME` is not set, so the registry cannot provision. Nothing is stored. |
+| `PROVISIONING_BUSY` | 3 accounts are already provisioning, the most allowed at once. The call is rejected, not queued, and nothing is stored. Try again later. |
 | `EMAIL_TAKEN` | Another account has this email, ignoring letter case. |
 | `INTERNAL` | Any other failure. The message is generic. |
 
@@ -88,6 +89,8 @@ REGISTRY_DB_PATH=target/registry.db REGISTRY_ALLOWED_ORIGINS=http://localhost:50
 
 `createAccount` stores the account as `PROVISIONING` and returns. A background task then calls the Fly API: create the app, create the volume, then create the Machine with that volume mounted at `/data`.
 
+At most 3 accounts provision at the same time. `createAccount` takes one of the 3 slots after checking its input and before storing the account; with none free it returns `PROVISIONING_BUSY` at once. The task holds its slot until it ends, whether the account is ready, failed or timed out, or the task panics. A call that fails after taking a slot, such as with `EMAIL_TAKEN`, frees it straight away.
+
 | Status | Meaning |
 | --- | --- |
 | `PROVISIONING` | The task is still running. `address` is null. |
@@ -102,6 +105,8 @@ These are code constants in `src/provisioning.rs`:
 
 | Constant | Value |
 | --- | --- |
+| Concurrent provisioning cap (`MAX_CONCURRENT`) | 3 |
+| Time limit | 60 seconds |
 | App name | `family-<account id>` |
 | Org slug | `personal` |
 | Region (volume and Machine) | `jnb` |

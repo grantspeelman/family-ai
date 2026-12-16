@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     thread,
@@ -181,11 +181,13 @@ pub struct Seen {
 
 pub type Log = Arc<Mutex<Vec<Seen>>>;
 
-/// How a stub answers one request: a status and a body, or never.
+/// How a stub answers one request: a status and a body, never, or a status
+/// and a body once the gate is open.
 #[derive(Clone)]
 pub enum Reply {
     With(u16, String),
     Never,
+    Gated(Arc<AtomicBool>, u16, String),
 }
 
 /// Starts a server that records each request and answers it with `reply`,
@@ -206,6 +208,12 @@ pub async fn stub(reply: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (Str
         match reply(&path) {
             Reply::With(status, body) => (StatusCode::from_u16(status).unwrap(), body),
             Reply::Never => std::future::pending().await,
+            Reply::Gated(open, status, body) => {
+                while !open.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                (StatusCode::from_u16(status).unwrap(), body)
+            }
         }
     }
 

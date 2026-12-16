@@ -69,7 +69,9 @@ type Mutation {
 	`accountStatus` for the outcome. Errors carry `extensions.code`:
 	`INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200 characters),
 	`PROVISIONING_UNAVAILABLE` (the registry has no Fly API configured),
-	`EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`.
+	`PROVISIONING_BUSY` (3 accounts are already provisioning; nothing is
+	stored, try again later), `EMAIL_TAKEN` (ignoring letter case) or
+	`INTERNAL`.
 	"""
 	createAccount(email: String!, familyName: String!): Account!
 }

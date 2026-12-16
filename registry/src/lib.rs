@@ -130,7 +130,9 @@ impl Mutation {
     /// `accountStatus` for the outcome. Errors carry `extensions.code`:
     /// `INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200 characters),
     /// `PROVISIONING_UNAVAILABLE` (the registry has no Fly API configured),
-    /// `EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`.
+    /// `PROVISIONING_BUSY` (3 accounts are already provisioning; nothing is
+    /// stored, try again later), `EMAIL_TAKEN` (ignoring letter case) or
+    /// `INTERNAL`.
     async fn create_account(
         &self,
         ctx: &Context<'_>,
@@ -162,10 +164,18 @@ impl Mutation {
                 "PROVISIONING_UNAVAILABLE",
             ));
         };
+        // Taken before the account is stored, so a busy call stores nothing.
+        // Any error below drops the slot, which frees it.
+        let Some(slot) = provisioner.try_reserve() else {
+            return Err(coded_error(
+                "Too many accounts are being set up right now. Try again later.",
+                "PROVISIONING_BUSY",
+            ));
+        };
         let store = ctx.data::<AccountStore>().map_err(|_| internal_error())?;
         match store.create(email, family_name).await {
             Ok(account) => {
-                provisioner.spawn(store.clone(), account.id);
+                provisioner.spawn(store.clone(), account.id, slot);
                 Ok(account.into())
             }
             Err(StoreError::DuplicateEmail) => Err(coded_error(
