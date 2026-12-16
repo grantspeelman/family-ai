@@ -15,6 +15,8 @@ use common::{TempDir, json_body, raw_http};
 use serde_json::json;
 
 const LISTENING: &str = "fly-mock: listening on ";
+/// A value with a comma and colons, so a change on the way would show.
+const ALLOWED_ORIGINS: &str = "http://localhost:5000,https://app.example.com";
 
 /// Stops the mock even when an assertion fails.
 struct Mock(Child);
@@ -54,6 +56,7 @@ fn child_gets_only_the_family_app_variables_and_the_allowlist() {
         .env("UNRELATED_VARIABLE", "must-not-reach-the-child")
         .env("RUST_LOG", "debug")
         .env("RUST_BACKTRACE", "1")
+        .env("FAMILY_APP_ALLOWED_ORIGINS", ALLOWED_ORIGINS)
         .env("LLVM_PROFILE_FILE", profile)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -91,6 +94,14 @@ fn child_gets_only_the_family_app_variables_and_the_allowlist() {
     ] {
         assert!(env.contains(name), "{name} did not reach the child");
     }
+    // `export -p` quotes values differently in each shell, so look for the
+    // name and the value on the same line.
+    assert!(
+        env.lines()
+            .any(|line| line.contains("FAMILY_APP_ALLOWED_ORIGINS=")
+                && line.contains(ALLOWED_ORIGINS)),
+        "FAMILY_APP_ALLOWED_ORIGINS did not reach the child unchanged:\n{env}"
+    );
     for name in [
         "UNRELATED_VARIABLE",
         "RUST_LOG",

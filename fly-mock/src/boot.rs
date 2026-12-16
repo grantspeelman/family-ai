@@ -29,8 +29,13 @@ const TICK: Duration = Duration::from_millis(25);
 const MAX_STATUS_LINE: usize = 256;
 
 /// Passed from the mock to the family app when set: the coverage output path,
-/// so child runs count in the `coverage` CI job, and panic backtraces.
-const PASSED_THROUGH_ENV: [&str; 2] = ["LLVM_PROFILE_FILE", "RUST_BACKTRACE"];
+/// so child runs count in the `coverage` CI job, panic backtraces, and the
+/// origins allowed by CORS, so a browser app can call the family apps.
+const PASSED_THROUGH_ENV: [&str; 3] = [
+    "LLVM_PROFILE_FILE",
+    "RUST_BACKTRACE",
+    "FAMILY_APP_ALLOWED_ORIGINS",
+];
 
 /// What the mock needs to start family apps.
 #[derive(Clone, Debug)]
