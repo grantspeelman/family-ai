@@ -40,7 +40,7 @@ Without `--include-ignored`, only the harness's own tests run. The Chrome test i
 
 - `Stack::start(&Options::default())` starts the Fly mock, then the registry, then a standalone family app, each from its built binary on a free port on `127.0.0.1`, and waits up to 20 seconds for each `/healthz`. It first picks a free port for the web app, so the origin `http://localhost:<port>` is known before the services start.
 - The `Stack` gives back the base URLs (`fly_mock_url`, `registry_url`, `family_app_url`), the `machine_port` every family app the mock starts listens on, the `web_port` and the `web_origin`.
-- `drive(&stack, &Drive::default())` starts chromedriver on a free port and runs `flutter drive` with `app/integration_test/account_round_trip_test.dart`. The app is served on the web port with the registry's URL passed as `REGISTRY_URL`. The run has a 10-minute limit, build included, and the result holds the output of `flutter drive`.
+- `drive(&stack, &Drive::default())` starts chromedriver on a free port and runs `flutter drive` with `app/integration_test/account_round_trip_test.dart`. The app is served on the web port with the registry's URL passed as `REGISTRY_URL`. The run has a 10-minute limit, build included, and the result holds the output of `flutter drive` and the end of chromedriver's log.
 - A failure says which service or tool failed and why: a missing binary, one that can't start, exits early, or does not answer `/healthz` within the limit.
 
 Each child is the leader of its own process group. Dropping a `Stack`, also when a test panics, sends each group SIGTERM through the `kill` command, waits up to 5 seconds, sends SIGKILL to any group with a process still running, and then removes the run's directory under the system temp directory. The Fly mock's group holds the family apps it started, and chromedriver's holds Chrome, so they stop too. `drive` stops chromedriver and `flutter drive` the same way before it returns.
@@ -53,13 +53,13 @@ The variables each service gets:
 | Registry | `REGISTRY_ADDR`, `REGISTRY_DB_PATH`, `FLY_API_HOSTNAME` (the mock), `REGISTRY_FAMILY_APP_PORT` (the machine port), `REGISTRY_ALLOWED_ORIGINS`; `FLY_API_TOKEN` is removed |
 | Standalone family app | `FAMILY_APP_ADDR`, `FAMILY_APP_DATA_DIR`, `FAMILY_APP_ALLOWED_ORIGINS` |
 
-Both allowed-origins variables are the web origin. The Fly mock passes `FAMILY_APP_ALLOWED_ORIGINS` to the family apps it starts, which are the ones the browser calls. `Options` can set either to another origin, so a test can show that the browser is refused.
+Both allowed-origins variables are the web origin. The Fly mock passes `FAMILY_APP_ALLOWED_ORIGINS` to the family apps it starts, which are the ones the browser calls. `Options` can set either to another origin, which the refusal tests in `tests/chrome.rs` do.
 
 ## Tests
 
 | File | What |
 | --- | --- |
-| `tests/chrome.rs` | The Chrome test. Ignored by default. It also checks that no process from the run is left once it ends. |
+| `tests/chrome.rs` | The Chrome tests, ignored by default. One passes the whole path. Two show the browser is really refused across origins: with `REGISTRY_ALLOWED_ORIGINS` set to another origin the form shows its registry error, and with `FAMILY_APP_ALLOWED_ORIGINS` on the Fly mock set to another origin the note step shows its family app error. Each checks that no process from its run is left, and they run one at a time. |
 | `tests/harness.rs` | The harness's failure paths: a service that never becomes healthy, one that exits early, a missing or unrunnable binary, and SIGTERM then SIGKILL on stop. System programs (`sleep`, `sh`, `true`) stand in for the services, so these need no build and run in every `cargo test`. |
 | `../app/integration_test/account_round_trip_test.dart` | What the browser does. It pumps in short steps rather than waiting to settle, because polling never settles. It fails at once if the app shows an error, or after 30 seconds without the waiting state or 120 seconds without the note. |
 

@@ -555,8 +555,8 @@ jobs:
   # real Fly mock, registry and family app, run from their built binaries. It
   # runs in the dev container image, which has Rust, Flutter, Chrome and
   # chromedriver, built with the runner's UID as in the `app` job. The Chrome
-  # test is `#[ignore]`d so the `tests` and `coverage` jobs skip it; this job
-  # runs it with `--include-ignored`. The services listen only on loopback, and
+  # tests, the full path and two CORS refusals, are `#[ignore]`d so the `tests`
+  # and `coverage` jobs skip them; this job runs them with `--include-ignored`. The services listen only on loopback, and
   # the Fly mock stands in for Fly, so no token is needed.
   e2e:
     name: e2e

@@ -5,6 +5,7 @@ use std::fmt;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle, sleep};
 use std::time::{Duration, Instant};
@@ -54,6 +55,8 @@ pub enum DriveOutcome {
 pub struct DriveResult {
     pub outcome: DriveOutcome,
     pub output: String,
+    /// The end of chromedriver's log, for diagnosing driver problems.
+    pub driver_log: String,
     pub process_groups: Vec<u32>,
 }
 
@@ -76,7 +79,8 @@ impl fmt::Display for DriveResult {
             )?,
             DriveOutcome::NotStarted(why) => write!(f, "{why}")?,
         }
-        write!(f, "\n--- flutter drive output ---\n{}", self.output)
+        write!(f, "\n--- flutter drive output ---\n{}", self.output)?;
+        write!(f, "\n--- end of chromedriver log ---\n{}", self.driver_log)
     }
 }
 
@@ -89,7 +93,17 @@ pub fn drive(stack: &Stack, drive: &Drive) -> DriveResult {
     let mut groups = Groups::new(stack.stop_grace());
     let output = Arc::new(Mutex::new(String::new()));
     let mut readers = Vec::new();
-    let outcome = run(stack, drive, &mut groups, &output, &mut readers);
+    let driver_log_path = stack
+        .run_dir()
+        .join(format!("chromedriver-{}.log", next_drive()));
+    let outcome = run(
+        stack,
+        drive,
+        &driver_log_path,
+        &mut groups,
+        &output,
+        &mut readers,
+    );
     let process_groups = groups.ids();
     // Stop everything before joining the readers: a leftover child could
     // hold the pipes open.
@@ -101,13 +115,33 @@ pub fn drive(stack: &Stack, drive: &Drive) -> DriveResult {
     DriveResult {
         outcome,
         output,
+        driver_log: log_tail(&driver_log_path),
         process_groups,
     }
+}
+
+/// A number for each drive in this process, so each has its own log.
+fn next_drive() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The last lines of the log at `path`, or a note that there is none.
+fn log_tail(path: &Path) -> String {
+    const LINES: usize = 100;
+    let Ok(log) = std::fs::read_to_string(path) else {
+        return format!("(no log at {})\n", path.display());
+    };
+    let lines: Vec<&str> = log.lines().collect();
+    let mut tail = lines[lines.len().saturating_sub(LINES)..].join("\n");
+    tail.push('\n');
+    tail
 }
 
 fn run(
     stack: &Stack,
     drive: &Drive,
+    driver_log: &Path,
     groups: &mut Groups,
     output: &Arc<Mutex<String>>,
     readers: &mut Vec<JoinHandle<()>>,
@@ -119,6 +153,9 @@ fn run(
     let mut chromedriver = Command::new("chromedriver");
     chromedriver
         .arg(format!("--port={driver_port}"))
+        // A log file rather than pipes, so a Chrome process that outlives
+        // chromedriver can't hold its output open.
+        .arg(format!("--log-path={}", driver_log.display()))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let started = Group::spawn("chromedriver", &mut chromedriver)
