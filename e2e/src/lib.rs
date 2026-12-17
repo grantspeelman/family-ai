@@ -12,6 +12,10 @@
 //! [`BOOT_CEILING`]. The stack records each service's startup time, and a
 //! [`Recorder`] between the registry and the Fly mock times each Fly API
 //! call.
+//!
+//! [`Stack::start_family_app`] starts another family app on a data directory
+//! that already exists, such as the volume directory the Fly mock made for an
+//! account, which [`only_volume_dir`] finds.
 
 mod drive;
 mod process;
@@ -144,6 +148,10 @@ pub struct Stack {
     machine_port: u16,
     web_port: u16,
     web_origin: String,
+    family_app_origins: String,
+    family_app_program: Program,
+    fly_mock_data: PathBuf,
+    health_timeout: Duration,
     stop_grace: Duration,
     startup: Timings,
     // Declared before `fly_api` and `run_dir`, so the services stop before
@@ -238,6 +246,10 @@ impl Stack {
             machine_port,
             web_port,
             web_origin,
+            family_app_origins,
+            family_app_program: bins.family_app.clone(),
+            fly_mock_data,
+            health_timeout: options.health_timeout,
             stop_grace: options.stop_grace,
             startup: start.startup,
             groups,
@@ -314,6 +326,40 @@ impl Stack {
         self.groups.ids()
     }
 
+    /// The Fly mock's data root, `FLY_MOCK_DATA_DIR`: it holds one directory
+    /// per volume, named after the volume.
+    #[must_use]
+    pub fn fly_mock_data_dir(&self) -> &Path {
+        &self.fly_mock_data
+    }
+
+    /// Starts another family app, from the same program as the stack's, on `data_dir`, on a
+    /// free port on 127.0.0.1, and waits for its `/healthz`. It is one of the
+    /// stack's process groups, so it stops when the stack is dropped. Returns
+    /// its base URL and the time from spawn to its first `200` on `/healthz`.
+    ///
+    /// The directory must exist: the family app never creates it. The other
+    /// family apps already on it keep running.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the restarted family app, if it can't start, exits
+    /// early, or is not healthy within the stack's health time limit.
+    pub fn start_family_app(&mut self, data_dir: &Path) -> Result<(String, Duration), String> {
+        let addr = local_addr(free_port()?);
+        let mut family_app = command(&self.family_app_program);
+        family_app
+            .env("FAMILY_APP_ADDR", addr.to_string())
+            .env("FAMILY_APP_DATA_DIR", data_dir)
+            .env("FAMILY_APP_ALLOWED_ORIGINS", &self.family_app_origins);
+        let spawned = Instant::now();
+        let group = self
+            .groups
+            .push(Group::spawn(RESTARTED_FAMILY_APP, &mut family_app)?);
+        wait_healthy(group, addr, self.health_timeout)?;
+        Ok((format!("http://{addr}"), spawned.elapsed()))
+    }
+
     /// This run's directory, which holds the services' data.
     #[must_use]
     pub fn run_dir(&self) -> &Path {
@@ -322,6 +368,38 @@ impl Stack {
 
     pub(crate) fn stop_grace(&self) -> Duration {
         self.stop_grace
+    }
+}
+
+/// The name of a family app started by [`Stack::start_family_app`], in its
+/// failure messages.
+const RESTARTED_FAMILY_APP: &str = "family-app (restart)";
+
+/// The one directory in `root`, such as the volume directory under the Fly
+/// mock's data root once one account has booted. Files are left out.
+///
+/// # Errors
+///
+/// A message naming `root`, if it can't be read or does not hold exactly
+/// one directory.
+pub fn only_volume_dir(root: &Path) -> Result<PathBuf, String> {
+    let entries = std::fs::read_dir(root)
+        .map_err(|err| format!("reading the volume root {}: {err}", root.display()))?;
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|err| format!("reading the volume root {}: {err}", root.display()))?;
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            dirs.push(entry.path());
+        }
+    }
+    match <[PathBuf; 1]>::try_from(dirs) {
+        Ok([dir]) => Ok(dir),
+        Err(dirs) => Err(format!(
+            "expected exactly one volume directory in {}, found {}",
+            root.display(),
+            dirs.len()
+        )),
     }
 }
 
