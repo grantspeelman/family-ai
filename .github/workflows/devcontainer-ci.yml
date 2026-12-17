@@ -260,7 +260,7 @@ jobs:
 
           ready=false
           for _ in $(seq 1 30); do
-            if [ "$(curl -fsS http://127.0.0.1:8080/healthz 2>/dev/null)" = "ok" ]; then
+            if [ "$(curl -fsS --max-time 2 http://127.0.0.1:8080/healthz 2>/dev/null)" = "ok" ]; then
               ready=true
               break
             fi
@@ -347,11 +347,17 @@ jobs:
         run: docker build -f family-app/Dockerfile -t "$FAMILY_APP_IMAGE" .
 
       - name: Image holds no Rust toolchain
+        # Passes only when the container ran and found neither tool: exit 3 means
+        # a tool was found, and any other failure means docker run itself failed.
         run: |
-          if docker run --rm --entrypoint sh "$FAMILY_APP_IMAGE" -c 'command -v cargo || command -v rustc'; then
-            echo "the family app image contains cargo or rustc" >&2
-            exit 1
-          fi
+          status=0
+          docker run --rm --entrypoint sh "$FAMILY_APP_IMAGE" -c \
+            'for tool in cargo rustc; do if command -v "$tool"; then exit 3; fi; done' || status=$?
+          case "$status" in
+            0) ;;
+            3) echo "the family app image contains cargo or rustc" >&2; exit 1 ;;
+            *) echo "could not run the family app image (exit $status)" >&2; exit 1 ;;
+          esac
 
       - name: Run image, query it and stop it
         run: |
@@ -362,7 +368,7 @@ jobs:
 
           ready=false
           for _ in $(seq 1 30); do
-            if [ "$(curl -fsS http://127.0.0.1:8080/healthz 2>/dev/null)" = "ok" ]; then
+            if [ "$(curl -fsS --max-time 2 http://127.0.0.1:8080/healthz 2>/dev/null)" = "ok" ]; then
               ready=true
               break
             fi

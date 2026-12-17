@@ -44,7 +44,7 @@ Write the outcome, the rules and what isn't obvious, not how to do it. If you wo
 | Path | What |
 | --- | --- |
 | `first-build-pr-sequence.md` in the repo root | The overall PR sequence and its working notes. |
-| `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the Rust code. Add each new crate to `members`, the only list of members; `registry/Dockerfile` needs no change. |
+| `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the Rust code. Add each new crate to `members`, the only list of members; `registry/Dockerfile` and `family-app/Dockerfile` need no change. |
 | `app/` | The Flutter front end for web, iPhone and Android. `app/README.md` explains it. |
 | `e2e/` | The end-to-end suite: a test-only crate whose harness starts the Fly mock, registry and family app, and a test that runs the Flutter app in Chrome against them. `e2e/README.md` explains it. |
 | `family-app/` | The family app: the Rust service that runs on each family's Machine, with SQLite on its volume. `family-app/Dockerfile` builds its production image. `family-app/README.md` explains it. |
