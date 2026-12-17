@@ -44,7 +44,7 @@ links=$(printf '%s\n' "$r" | awk -F'\t' '{split($1, m, " ")} m[2] ~ /^1[26]0000$
 
 outside=
 if [ -n "$f" ]; then
-    outside=$(printf '%s\n' "$f" | grep -vE '^(app/(lib|test|integration_test)/.+\.dart|app/README\.md|family-app/(src|tests)/.+\.rs|family-app/README\.md|family-app/migrations/.+\.sql|fly-mock/(src|tests)/.+\.rs|fly-mock/README\.md|registry/(src|tests)/.+\.rs|registry/migrations/.+\.sql|registry/schema\.graphql|registry/README\.md|README\.md)$')
+    outside=$(printf '%s\n' "$f" | grep -vE '^(app/(lib|test|integration_test)/.+\.dart|app/README\.md|e2e/(src|tests)/.+\.rs|e2e/README\.md|family-app/(src|tests)/.+\.rs|family-app/README\.md|family-app/migrations/.+\.sql|fly-mock/(src|tests)/.+\.rs|fly-mock/README\.md|registry/(src|tests)/.+\.rs|registry/migrations/.+\.sql|registry/schema\.graphql|registry/README\.md|README\.md)$')
     # grep exits 1 when every file is allowed; anything above that is an error.
     [ "$?" -le 1 ] || fail
 fi

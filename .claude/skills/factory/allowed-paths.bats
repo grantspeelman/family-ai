@@ -42,6 +42,7 @@ commit_all() {
 
 @test "every allowed path pattern is clean" {
     for path in app/lib/a.dart app/test/a.dart app/integration_test/a.dart app/README.md \
+        e2e/src/lib.rs e2e/tests/health.rs e2e/README.md \
         family-app/src/a.rs family-app/tests/a.rs family-app/README.md family-app/migrations/a.sql \
         fly-mock/src/a.rs fly-mock/tests/a.rs fly-mock/README.md \
         registry/src/a.rs registry/tests/a.rs registry/migrations/a.sql \
@@ -74,6 +75,16 @@ commit_all() {
     run "$SCRIPT" "$WORKTREE"
     [ "$status" -eq 0 ]
     [ "${#lines[@]}" -eq 3 ]
+}
+
+@test "the e2e crate's manifest is listed" {
+    mkdir -p e2e/src
+    printf 'x\n' > e2e/src/lib.rs
+    printf 'x\n' > e2e/Cargo.toml
+    commit_all
+    run "$SCRIPT" "$WORKTREE"
+    [ "$status" -eq 0 ]
+    [ "$output" = "e2e/Cargo.toml" ]
 }
 
 @test "a symlink in an allowed path is listed" {
