@@ -39,6 +39,34 @@ The round trip is `#[ignore]`d like the Chrome tests. It needs only the three bu
 cargo test --locked -p e2e --test round_trip -- --include-ignored
 ```
 
+## Boot timing
+
+`tests/boot_timing.rs` times a family's cold boot against its own `Stack`, with no Flutter or Chrome. It sends `createAccount`, polls `accountStatus` every 25 milliseconds until `READY`, logs every metric, and then checks the ceiling. Like the round trip, it is `#[ignore]`d and checks after the stack is dropped that no process from its run is left.
+
+| Metric | What it covers |
+| --- | --- |
+| `cold_boot.total` | From sending `createAccount` to seeing `READY`: app create, volume attach, Machine start and app ready, plus the registry's own work. Its resolution is the 25-millisecond poll interval. |
+| `cold_boot.fly.create_app` | The registry's create app call to the Fly mock. |
+| `cold_boot.fly.create_volume` | The create volume call. |
+| `cold_boot.fly.create_machine` | The create Machine call. The Fly mock answers only once the family app it started is healthy, so this covers Machine start through app ready. |
+| `startup.fly-mock`, `startup.registry`, `startup.family-app` | Each service the harness starts, from spawn to its first `200` on `/healthz`, polled every 25 milliseconds. The standalone family app starts on a fresh data directory, so its time includes opening the database and running migrations. |
+
+Each metric is one line on the test's stderr, in this format:
+
+```text
+e2e-timing: <metric> <whole milliseconds> ms
+```
+
+For example `e2e-timing: cold_boot.total 245 ms`. The lines are written straight to stderr rather than through the print macros, which libtest hides for passing tests, so they show up in a plain `cargo test` run and in the `e2e` CI job's log. Search the log for `e2e-timing:`.
+
+The Fly API calls are timed by a recorder in the harness that sits between the registry and the Fly mock: the registry's `FLY_API_HOSTNAME` points at it, and it passes every request and response through unchanged. Each call is timed from its whole request arriving to the last byte of its response. The services are not changed.
+
+### The ceiling
+
+The test fails if `cold_boot.total` or `startup.family-app` is above `BOOT_CEILING` in `src/timing.rs`, 5 seconds. The message names the metric, its value and the ceiling, and every timing is printed first. The ceiling is deliberately generous: local runs take well under a second, and CI machines are slower and noisy, so it catches a real regression without failing on noise. Tighten it, or add per-step ceilings, once there are real numbers from CI. To change it, edit that one constant.
+
+`Timings`, `Timing`, `BOOT_CEILING`, the `Recorder` and the `Stack`'s `fly_api_calls()` and `startup_timings()` are public, so other tests can time their own steps the same way.
+
 ## Run it
 
 From the repo root, in the dev container, which has Flutter, Chrome and chromedriver:
@@ -50,14 +78,15 @@ cargo test --locked -p e2e -- --include-ignored
 
 Build the three services first: `cargo test -p e2e` does not build them. The harness takes them from the same Cargo target directory as the test, such as `target/debug`. The first run of the Chrome test builds the app with Flutter, which takes a minute or two.
 
-Without `--include-ignored`, only the tests that need no running services run. The Chrome tests and the round trip are marked `#[ignore]`, so the plain `cargo test` in the `tests` and `coverage` CI jobs skips them. The `e2e` CI job runs them.
+Without `--include-ignored`, only the tests that need no running services run. The Chrome tests, the round trip and the boot timing are marked `#[ignore]`, so the plain `cargo test` in the `tests` and `coverage` CI jobs skips them. The `e2e` CI job runs them.
 
 ## The harness
 
 `src/` is a library the tests in `tests/` share.
 
 - `Stack::start(&Options::default())` starts the Fly mock, then the registry, then a standalone family app, each from its built binary on a free port on `127.0.0.1`, and waits up to 20 seconds for each `/healthz`. It first picks a free port for the web app, so the origin `http://localhost:<port>` is known before the services start.
-- The `Stack` gives back the base URLs (`fly_mock_url`, `registry_url`, `family_app_url`), the `machine_port` every family app the mock starts listens on, the `web_port` and the `web_origin`.
+- Between the registry and the Fly mock it starts a recorder, which passes every Fly API call through unchanged and times it; see "Boot timing".
+- The `Stack` gives back the base URLs (`fly_mock_url`, `fly_api_url` for the recorder, `registry_url`, `family_app_url`), each service's startup time, the `machine_port` every family app the mock starts listens on, the `web_port` and the `web_origin`.
 - `drive(&stack, &Drive::default())` starts chromedriver on a free port and runs `flutter drive` with `app/integration_test/account_round_trip_test.dart`. The app is served on the web port with the registry's URL passed as `REGISTRY_URL`. The run has a 10-minute limit, build included, and the result holds the output of `flutter drive` and the end of chromedriver's log.
 - A failure says which service or tool failed and why: a missing binary, one that can't start, exits early, or does not answer `/healthz` within the limit.
 
@@ -68,7 +97,7 @@ The variables each service gets:
 | Service | Variables |
 | --- | --- |
 | Fly mock | `FLY_MOCK_ADDR`, `FLY_MOCK_FAMILY_APP_BIN`, `FLY_MOCK_DATA_DIR`, `FLY_MOCK_MACHINE_PORT`, `FAMILY_APP_ALLOWED_ORIGINS` |
-| Registry | `REGISTRY_ADDR`, `REGISTRY_DB_PATH`, `FLY_API_HOSTNAME` (the mock), `REGISTRY_FAMILY_APP_PORT` (the machine port), `REGISTRY_ALLOWED_ORIGINS`; `FLY_API_TOKEN` is removed |
+| Registry | `REGISTRY_ADDR`, `REGISTRY_DB_PATH`, `FLY_API_HOSTNAME` (the recorder in front of the mock), `REGISTRY_FAMILY_APP_PORT` (the machine port), `REGISTRY_ALLOWED_ORIGINS`; `FLY_API_TOKEN` is removed |
 | Standalone family app | `FAMILY_APP_ADDR`, `FAMILY_APP_DATA_DIR`, `FAMILY_APP_ALLOWED_ORIGINS` |
 
 Both allowed-origins variables are the web origin. The Fly mock passes `FAMILY_APP_ALLOWED_ORIGINS` to the family apps it starts, which are the ones the browser calls. `Options` can set either to another origin, which the refusal tests in `tests/chrome.rs` do.
@@ -79,6 +108,8 @@ Both allowed-origins variables are the web origin. The Fly mock passes `FAMILY_A
 | --- | --- |
 | `tests/chrome.rs` | The Chrome tests, ignored by default. One passes the whole path. Two show the browser is really refused across origins: with `REGISTRY_ALLOWED_ORIGINS` set to another origin the form shows its registry error, and with `FAMILY_APP_ALLOWED_ORIGINS` on the Fly mock set to another origin the note step shows its family app error. Each checks that no process from its run is left, and they run one at a time. |
 | `tests/round_trip.rs` | The account round trip at the API level, ignored by default; see above. Its other tests check the step checks with no running services: polling stops at once on `FAILED` or a null `accountStatus`, times out with the last status seen, and a write to a closed port names the write step. They run in every `cargo test`. |
+| `tests/boot_timing.rs` | The cold boot timing, ignored by default; see "Boot timing". |
+| `tests/timing.rs` | The timing API's line format and ceiling check, and the recorder against a scripted server: bodies by length, chunked and to the close, an interim response, a call on one connection after another, and a server that is gone. These need no running services and run in every `cargo test`. |
 | `tests/harness.rs` | The harness's failure paths: a service that never becomes healthy, one that exits early, a missing or unrunnable binary, and SIGTERM then SIGKILL on stop. System programs (`sleep`, `sh`, `true`) stand in for the services, so these need no build and run in every `cargo test`. |
 | `../app/integration_test/account_round_trip_test.dart` | What the browser does. It pumps in short steps rather than waiting to settle, because polling never settles. It fails at once if the app shows an error, or after 30 seconds without the waiting state or 120 seconds without the note. |
 

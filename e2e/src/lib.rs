@@ -7,9 +7,16 @@
 //! test in Chrome. Dropping either stops everything it started, also when a
 //! test panics. Linux only: it uses process groups, the `kill` command and
 //! `/proc`.
+//!
+//! [`Timings`] names durations, logs them and checks them against
+//! [`BOOT_CEILING`]. The stack records each service's startup time, and a
+//! [`Recorder`] between the registry and the Fly mock times each Fly API
+//! call.
 
 mod drive;
 mod process;
+mod recorder;
+mod timing;
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -23,6 +30,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use drive::{Drive, DriveOutcome, DriveResult, drive};
 pub use process::live_processes_in_group;
 use process::{Group, Groups, TICK};
+pub use recorder::{Call, Recorder, fly_call_name, fly_call_timings};
+pub use timing::{BOOT_CEILING, TIMING_PREFIX, Timing, Timings};
 
 /// The default time each service has to answer `/healthz`.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(20);
@@ -129,14 +138,18 @@ impl Default for Options {
 /// directory.
 pub struct Stack {
     fly_mock_url: String,
+    fly_api_url: String,
     registry_url: String,
     family_app_url: String,
     machine_port: u16,
     web_port: u16,
     web_origin: String,
     stop_grace: Duration,
-    // Declared before `run_dir`, so the services stop before their data goes.
+    startup: Timings,
+    // Declared before `fly_api` and `run_dir`, so the services stop before
+    // the recorder and their data go.
     groups: Groups,
+    fly_api: Recorder,
     run_dir: RunDir,
 }
 
@@ -179,8 +192,9 @@ impl Stack {
         let fly_mock_data = run_dir.subdir("fly-mock-data")?;
         let family_app_data = run_dir.subdir("family-app-data")?;
         let mut groups = Groups::new(options.stop_grace);
-        let start = Starter {
+        let mut start = Starter {
             timeout: options.health_timeout,
+            startup: Timings::new(),
         };
 
         let fly_mock_addr = local_addr(free_port()?);
@@ -192,13 +206,16 @@ impl Stack {
             .env("FLY_MOCK_MACHINE_PORT", machine_port.to_string())
             .env("FAMILY_APP_ALLOWED_ORIGINS", &family_app_origins);
         let fly_mock_url = start.service(&mut groups, "fly-mock", &mut fly_mock, fly_mock_addr)?;
+        // The registry calls the Fly mock through the recorder.
+        let fly_api = Recorder::start(fly_mock_addr)?;
+        let fly_api_url = fly_api.url();
 
         let registry_addr = local_addr(free_port()?);
         let mut registry = command(&bins.registry);
         registry
             .env("REGISTRY_ADDR", registry_addr.to_string())
             .env("REGISTRY_DB_PATH", run_dir.path.join("registry.db"))
-            .env("FLY_API_HOSTNAME", &fly_mock_url)
+            .env("FLY_API_HOSTNAME", &fly_api_url)
             .env_remove("FLY_API_TOKEN")
             .env("REGISTRY_FAMILY_APP_PORT", machine_port.to_string())
             .env("REGISTRY_ALLOWED_ORIGINS", &registry_origins);
@@ -215,13 +232,16 @@ impl Stack {
 
         Ok(Self {
             fly_mock_url,
+            fly_api_url,
             registry_url,
             family_app_url,
             machine_port,
             web_port,
             web_origin,
             stop_grace: options.stop_grace,
+            startup: start.startup,
             groups,
+            fly_api,
             run_dir,
         })
     }
@@ -230,6 +250,28 @@ impl Stack {
     #[must_use]
     pub fn fly_mock_url(&self) -> &str {
         &self.fly_mock_url
+    }
+
+    /// The base URL the registry sends Fly API calls to: the [`Recorder`]
+    /// in front of the Fly mock.
+    #[must_use]
+    pub fn fly_api_url(&self) -> &str {
+        &self.fly_api_url
+    }
+
+    /// Every Fly API call the registry has completed so far, in order.
+    #[must_use]
+    pub fn fly_api_calls(&self) -> Vec<Call> {
+        self.fly_api.calls()
+    }
+
+    /// How long each service took from spawn to its first `200` on
+    /// `/healthz`, named `startup.fly-mock`, `startup.registry` and
+    /// `startup.family-app`. The family app starts on a fresh data
+    /// directory, so its time includes opening the database and migrating.
+    #[must_use]
+    pub fn startup_timings(&self) -> &Timings {
+        &self.startup
     }
 
     /// The registry's base URL.
@@ -291,20 +333,24 @@ fn command(program: &Program) -> Command {
 
 struct Starter {
     timeout: Duration,
+    startup: Timings,
 }
 
 impl Starter {
     /// Starts one service and waits for its `/healthz`. The group is added to
     /// `groups` before waiting, so it is stopped on any failure.
     fn service(
-        &self,
+        &mut self,
         groups: &mut Groups,
         name: &'static str,
         command: &mut Command,
         addr: SocketAddr,
     ) -> Result<String, String> {
+        let spawned = Instant::now();
         let group = groups.push(Group::spawn(name, command)?);
         wait_healthy(group, addr, self.timeout)?;
+        self.startup
+            .record(format!("startup.{name}"), spawned.elapsed());
         Ok(format!("http://{addr}"))
     }
 }
@@ -326,7 +372,7 @@ fn wait_healthy(group: &mut Group, addr: SocketAddr, timeout: Duration) -> Resul
                 timeout.as_secs_f32()
             ));
         }
-        sleep(TICK * 2);
+        sleep(TICK);
     }
 }
 
