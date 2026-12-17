@@ -32,7 +32,10 @@ const CREATE_ACCOUNT: &str = "mutation($email: String!, $familyName: String!) { 
     createAccount(email: $email, familyName: $familyName) { id status } }";
 const ACCOUNT_STATUS: &str = "query($id: ID!) { accountStatus(id: $id) { status } }";
 
-/// Posts a GraphQL request and returns `data.<field>`.
+/// Posts a GraphQL request and returns `data.<field>`. A failure says what
+/// went wrong without the response body, which holds account data such as
+/// the email: only the HTTP status, and the number and codes of any GraphQL
+/// errors.
 async fn graphql(client: &Client, url: &str, query: &str, variables: Value, field: &str) -> Value {
     let response = client
         .post(format!("{url}/graphql"))
@@ -45,12 +48,30 @@ async fn graphql(client: &Client, url: &str, query: &str, variables: Value, fiel
         .json()
         .await
         .unwrap_or_else(|err| panic!("{field}: HTTP {status} with no JSON: {err}"));
-    assert_eq!(status, StatusCode::OK, "{field}: {body}");
-    assert!(
-        body.get("errors").is_none_or(Value::is_null),
-        "{field}: {body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{field}: expected HTTP 200");
+    if let Some(errors) = body.get("errors").and_then(Value::as_array) {
+        panic!("{field}: {}", describe_errors(errors));
+    }
     body["data"][field].clone()
+}
+
+/// The number of GraphQL errors and their `extensions.code`s, leaving out
+/// the messages, which may repeat what was sent.
+fn describe_errors(errors: &[Value]) -> String {
+    let codes: Vec<&str> = errors
+        .iter()
+        .map(|error| error["extensions"]["code"].as_str().unwrap_or("no code"))
+        .collect();
+    format!("{} GraphQL error(s), codes: {codes:?}", errors.len())
+}
+
+/// The account's status for a failure message: the status alone, never the
+/// rest of the account.
+fn status_of(result: &Value) -> &str {
+    if result.is_null() {
+        return "null (no such account)";
+    }
+    result["status"].as_str().unwrap_or("no status")
 }
 
 /// Sends `createAccount`, polls `accountStatus` every [`POLL_EVERY`] until
@@ -67,7 +88,7 @@ async fn cold_boot(registry_url: &str) -> Duration {
     let email = format!("boot-timing-{}-{nanos}@example.com", std::process::id());
 
     let started = Instant::now();
-    let account = graphql(
+    let created = graphql(
         &client,
         registry_url,
         CREATE_ACCOUNT,
@@ -75,9 +96,12 @@ async fn cold_boot(registry_url: &str) -> Duration {
         "createAccount",
     )
     .await;
-    let id = account["id"].as_str().expect("an account id").to_owned();
+    let id = created["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("createAccount: no id (status: {})", status_of(&created)))
+        .to_owned();
     loop {
-        let account = graphql(
+        let polled = graphql(
             &client,
             registry_url,
             ACCOUNT_STATUS,
@@ -85,10 +109,13 @@ async fn cold_boot(registry_url: &str) -> Duration {
             "accountStatus",
         )
         .await;
-        match account["status"].as_str() {
+        match polled["status"].as_str() {
             Some("READY") => return started.elapsed(),
             Some("PROVISIONING") => {}
-            _ => panic!("expected PROVISIONING or READY, got {account}"),
+            _ => panic!(
+                "accountStatus: expected PROVISIONING or READY, got {}",
+                status_of(&polled)
+            ),
         }
         assert!(
             started.elapsed() < READY_LIMIT,
