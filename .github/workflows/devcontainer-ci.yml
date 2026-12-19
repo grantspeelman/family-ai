@@ -13,8 +13,91 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Works out which jobs this run needs, so a pull request runs only the jobs for
+  # the areas it changes. .github/ci/changed-jobs.sh maps each changed path to its
+  # areas and their jobs; a path it can't place runs every job, and so do a change
+  # to this file or to .github/ci/, and every push to main. Its `jobs` output is
+  # one line of JSON, each gated job's name mapped to true if it must run; each
+  # gated job's `if:` reads its own entry, and the `ci` job lets a job skip only
+  # when that entry is false. No workflow-level path filter: a filtered-out run
+  # would never report `ci`.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, so the merge base of the PR's base and head is present.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan the jobs
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            for sha in "$BASE_SHA" "$HEAD_SHA"; do
+              if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "the pull request's base or head is not a commit SHA" >&2
+                exit 1
+              fi
+            done
+            # What the PR changes since it left its base. --no-renames lists both
+            # the old and the new path of a moved file.
+            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed.nul"
+            jobs=$(.github/ci/changed-jobs.sh < "$RUNNER_TEMP/changed.nul")
+          else
+            jobs=$(.github/ci/changed-jobs.sh --all)
+          fi
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Jobs this run needs"
+            echo
+            echo "| Job | Runs |"
+            echo "| --- | --- |"
+            jq -r 'to_entries[] | "| \(.key) | \(if .value then "yes" else "no: its area is untouched" end) |"' <<<"$jobs"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The full-history secret scan, on every PR and push whatever it changes: the
+  # backstop for commits made outside the container, where the lefthook pre-commit
+  # hook does not run. gitleaks is downloaded at the dev container's pin, so this
+  # job needs no image build; .github/ci/changed-jobs.bats checks the two pins match.
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, so gitleaks scans every commit, not just the tip.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Secret scan (full history)
+        run: gitleaks git --redact --no-banner --verbose .
+
   image:
     name: image
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['image']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -24,8 +107,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history, so gitleaks scans every commit, not just the tip.
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Validate compose files
@@ -112,21 +193,14 @@ jobs:
             clippy --workspace --all-targets --locked -- \
             -A clippy::all -D clippy::cognitive_complexity
 
-      # Backstop for commits made outside the container, where the lefthook
-      # pre-commit hook does not run.
-      - name: Secret scan (full history)
-        run: |
-          # Run as the checkout's owner, or git rejects the repo as "dubious ownership".
-          docker run --rm --entrypoint gitleaks --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -v "$PWD:/repo" -w /repo "$IMAGE" \
-            git --redact --no-banner --verbose .
-
   # Starts the container the way start.sh does and checks it behaves: SSH agent
   # forwarding, Claude settings, commit hook, project toolchain, nested Docker, and
   # dropping back to unprivileged. The runner's UID (1001) also exercises the
   # image's UID remapping, which the default 1000 build above does not.
   smoke:
     name: smoke
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['smoke']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -142,6 +216,8 @@ jobs:
   # Use the same offline audits and persona as the pre-commit hook.
   workflows:
     name: workflows
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['workflows']
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -181,6 +257,8 @@ jobs:
   # All workspace dependencies: licenses, RustSec advisories, bans and sources.
   cargo-deny:
     name: cargo-deny
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['cargo-deny']
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -213,6 +291,8 @@ jobs:
   # the `registry` job the slowest in the run.
   tests:
     name: tests
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['tests']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -239,6 +319,8 @@ jobs:
   # `tests` job.
   registry:
     name: registry
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['registry']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -334,6 +416,8 @@ jobs:
   # workspace tests run in the `tests` job.
   family-app:
     name: family-app
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['family-app']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -406,6 +490,8 @@ jobs:
   # measured with no change here.
   coverage:
     name: coverage
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['coverage']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -466,6 +552,8 @@ jobs:
   # workspace crates. Java and unzip are supplied by the Ubuntu runner image.
   duplication:
     name: duplication
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['duplication']
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -526,6 +614,8 @@ jobs:
   # turns it off; the only page it loads is this repo's own app.
   app:
     name: app
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['app']
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -566,6 +656,8 @@ jobs:
   # the Fly mock stands in for Fly, so no token is needed.
   e2e:
     name: e2e
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs)['e2e']
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -596,29 +688,26 @@ jobs:
   # (`ci`) and nothing else. It reads the result of every job in `needs:` below, so
   # a job is gated once it is in that list. `if: always()` makes this job run even
   # when a needed job failed; without it a failed job would leave this one skipped,
-  # and GitHub can treat a skipped required check as passing. Anything other than
-  # `success` (failed, cancelled, skipped) fails it, and so does an empty list.
+  # and GitHub can treat a skipped required check as passing. .github/ci/gate.sh
+  # passes only when every needed job succeeded, except that a job may be skipped
+  # when `changes` succeeded and planned it as not needed (its area is untouched).
+  # `changes` and `secrets` must always succeed. Any other skip, a failure, a
+  # cancel or an empty list fails it. The step summary says why each job skipped.
   ci:
     name: ci
     if: always()
     # Every CI job that must pass before merge is listed here. A new job must be
-    # added to this list when it is introduced, or it does not gate merging.
-    needs: [image, smoke, workflows, tests, registry, family-app, cargo-deny, coverage, duplication, app, e2e]
+    # added to this list when it is introduced, or it does not gate merging, and
+    # to .github/ci/changed-jobs.sh if it may skip.
+    needs: [changes, secrets, image, smoke, workflows, tests, registry, family-app, cargo-deny, coverage, duplication, app, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      NEEDS: ${{ toJSON(needs) }}
     steps:
-      - name: Require every needed job to have succeeded
-        run: |
-          {
-            echo "## CI gate"
-            echo
-            echo "| Job | Result |"
-            echo "| --- | --- |"
-            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<<"$NEEDS"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          if ! jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null; then
-            echo "A needed job did not succeed." >&2
-            exit 1
-          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require every needed job to have succeeded or skipped as planned
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: .github/ci/gate.sh

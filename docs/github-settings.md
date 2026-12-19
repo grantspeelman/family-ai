@@ -4,7 +4,7 @@ The repo owner applies these settings in GitHub. A PR cannot apply them. This pa
 
 ## Require the CI gate before merging to `main`
 
-The workflow `.github/workflows/devcontainer-ci.yml` ends with a job named `ci`. It succeeds only if every job in its `needs:` list succeeds. Require `ci` and code scanning's `CodeQL` check in the `main` ruleset, and no other check. Add each CI job to its `needs:` list to include it in the gate. The `ci` job uses `if: always()` so it runs even if a dependency fails. Without it, GitHub could skip `ci` and treat the skipped required check as passing.
+The workflow `.github/workflows/devcontainer-ci.yml` ends with a job named `ci`. It succeeds only if every job in its `needs:` list succeeds, except that a job may be skipped when the PR leaves its area untouched: the `changes` job must have succeeded and planned that job as not needed. Any other skip, a failure or a cancel fails `ci`, and the `changes` and `secrets` jobs must always succeed. `ci` runs on every PR and push, so nothing in the ruleset needs to change for skipped jobs. See [Which jobs a PR runs](conventions.md#which-jobs-a-pr-runs). Require `ci` and code scanning's `CodeQL` check in the `main` ruleset, and no other check. Add each CI job to its `needs:` list to include it in the gate. The `ci` job uses `if: always()` so it runs even if a dependency fails. Without it, GitHub could skip `ci` and treat the skipped required check as passing.
 
 The check names `ci` and `CodeQL` appear in GitHub's search box only after each has run once on a PR or on `main`. Let both run before following these steps, so both can be picked in step 5.
 

@@ -4,6 +4,8 @@ use registry::{
     fly::{FlyClient, FlyConfig},
     provisioning::{Provisioner, machine_port_from},
 };
+use std::net::SocketAddr;
+
 use tokio::{net::TcpListener, signal};
 
 const DEFAULT_ADDR: &str = "127.0.0.1:8080";
@@ -57,9 +59,12 @@ async fn main() {
     }
     let allowed_origins = AllowedOrigins::from_lookup(|name| std::env::var_os(name));
     let app = registry::app_with_cors(store, provisioner, allowed_origins);
-    if let Err(err) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
-        .await
+    if let Err(err) = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown())
+    .await
     {
         eprintln!("registry: server error: {err}");
         std::process::exit(1);
