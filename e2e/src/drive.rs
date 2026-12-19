@@ -4,14 +4,14 @@
 use std::fmt;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
 use crate::process::{Group, Groups, TICK};
-use crate::{Stack, free_port, local_addr};
+use crate::{Program, Stack, command, context, free_port, local_addr};
 
 /// What to run with `flutter drive`.
 #[derive(Clone, Debug)]
@@ -24,6 +24,12 @@ pub struct Drive {
     pub time_limit: Duration,
     /// How long chromedriver has to accept connections.
     pub driver_timeout: Duration,
+    /// chromedriver, found on `PATH` by default. The drive adds its port and
+    /// log path arguments.
+    pub chromedriver: Program,
+    /// Flutter, found on `PATH` by default. The drive adds the `drive`
+    /// command and its arguments.
+    pub flutter: Program,
 }
 
 impl Default for Drive {
@@ -33,6 +39,8 @@ impl Default for Drive {
             target: "integration_test/account_round_trip_test.dart".to_owned(),
             time_limit: Duration::from_secs(600),
             driver_timeout: Duration::from_secs(20),
+            chromedriver: Program::new("chromedriver"),
+            flutter: Program::new("flutter"),
         }
     }
 }
@@ -69,18 +77,20 @@ impl DriveResult {
 
 impl fmt::Display for DriveResult {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.outcome {
-            DriveOutcome::Passed => write!(f, "flutter drive passed")?,
-            DriveOutcome::Failed(status) => write!(f, "flutter drive failed ({status})")?,
-            DriveOutcome::TimedOut(limit) => write!(
-                f,
+        let outcome = match &self.outcome {
+            DriveOutcome::Passed => "flutter drive passed".to_owned(),
+            DriveOutcome::Failed(status) => format!("flutter drive failed ({status})"),
+            DriveOutcome::TimedOut(limit) => format!(
                 "flutter drive did not finish within {}s and was stopped",
                 limit.as_secs()
-            )?,
-            DriveOutcome::NotStarted(why) => write!(f, "{why}")?,
-        }
-        write!(f, "\n--- flutter drive output ---\n{}", self.output)?;
-        write!(f, "\n--- end of chromedriver log ---\n{}", self.driver_log)
+            ),
+            DriveOutcome::NotStarted(why) => why.clone(),
+        };
+        write!(
+            f,
+            "{outcome}\n--- flutter drive output ---\n{}\n--- end of chromedriver log ---\n{}",
+            self.output, self.driver_log
+        )
     }
 }
 
@@ -90,20 +100,36 @@ impl fmt::Display for DriveResult {
 /// with Chrome and anything else they started.
 #[must_use]
 pub fn drive(stack: &Stack, drive: &Drive) -> DriveResult {
-    let mut groups = Groups::new(stack.stop_grace());
+    let target = Target {
+        run_dir: stack.run_dir(),
+        web_port: stack.web_port(),
+        registry_url: stack.registry_url(),
+        web_origin: stack.web_origin(),
+        stop_grace: stack.stop_grace(),
+    };
+    drive_to(&target, drive)
+}
+
+/// What a drive needs from the stack.
+struct Target<'a> {
+    /// Where chromedriver's log goes.
+    run_dir: &'a Path,
+    web_port: u16,
+    registry_url: &'a str,
+    web_origin: &'a str,
+    stop_grace: Duration,
+}
+
+fn drive_to(target: &Target, drive: &Drive) -> DriveResult {
+    let mut groups = Groups::new(target.stop_grace);
     let output = Arc::new(Mutex::new(String::new()));
     let mut readers = Vec::new();
-    let driver_log_path = stack
-        .run_dir()
+    let driver_log_path = target
+        .run_dir
         .join(format!("chromedriver-{}.log", next_drive()));
-    let outcome = run(
-        stack,
-        drive,
-        &driver_log_path,
-        &mut groups,
-        &output,
-        &mut readers,
-    );
+    let outcome = start_driver(drive, &driver_log_path, &mut groups)
+        .map(|port| run_flutter(target, drive, port, &mut groups, &output, &mut readers))
+        .unwrap_or_else(DriveOutcome::NotStarted);
     let process_groups = groups.ids();
     // Stop everything before joining the readers: a leftover child could
     // hold the pipes open.
@@ -138,19 +164,11 @@ fn log_tail(path: &Path) -> String {
     tail
 }
 
-fn run(
-    stack: &Stack,
-    drive: &Drive,
-    driver_log: &Path,
-    groups: &mut Groups,
-    output: &Arc<Mutex<String>>,
-    readers: &mut Vec<JoinHandle<()>>,
-) -> DriveOutcome {
-    let driver_port = match free_port() {
-        Ok(port) => port,
-        Err(err) => return DriveOutcome::NotStarted(format!("chromedriver: {err}")),
-    };
-    let mut chromedriver = Command::new("chromedriver");
+/// Starts chromedriver on a free port, as one of `groups`, and waits for it
+/// to accept connections. Returns the port.
+fn start_driver(drive: &Drive, driver_log: &Path, groups: &mut Groups) -> Result<u16, String> {
+    let driver_port = context(free_port(), "chromedriver")?;
+    let mut chromedriver = command(&drive.chromedriver);
     chromedriver
         .arg(format!("--port={driver_port}"))
         // A log file rather than pipes, so a Chrome process that outlives
@@ -158,30 +176,39 @@ fn run(
         .arg(format!("--log-path={}", driver_log.display()))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let started = Group::spawn("chromedriver", &mut chromedriver)
-        .map(|group| groups.push(group))
-        .and_then(|group| wait_listening(group, driver_port, drive.driver_timeout));
-    if let Err(err) = started {
-        return DriveOutcome::NotStarted(err);
-    }
+    let group = groups.push(Group::spawn("chromedriver", &mut chromedriver)?);
+    wait_listening(group, driver_port, drive.driver_timeout)?;
+    Ok(driver_port)
+}
 
-    let mut flutter = Command::new("flutter");
+/// Runs `flutter drive` against the chromedriver on `driver_port`, as one of
+/// `groups`, until it exits or the time limit passes. Its output goes to
+/// `output`, through `readers`.
+fn run_flutter(
+    target: &Target,
+    drive: &Drive,
+    driver_port: u16,
+    groups: &mut Groups,
+    output: &Arc<Mutex<String>>,
+    readers: &mut Vec<JoinHandle<()>>,
+) -> DriveOutcome {
+    let mut flutter = command(&drive.flutter);
     flutter
         .current_dir(&drive.app_dir)
         .arg("drive")
         .arg("--driver=test_driver/integration_test.dart")
         .arg(format!("--target={}", drive.target))
         .args(["-d", "web-server", "--web-hostname=localhost"])
-        .arg(format!("--web-port={}", stack.web_port()))
+        .arg(format!("--web-port={}", target.web_port))
         .arg(format!("--driver-port={driver_port}"))
         .args(["--browser-name=chrome", "--web-browser-flag=--no-sandbox"])
         .arg(format!(
             "--dart-define=REGISTRY_URL={}",
-            stack.registry_url()
+            target.registry_url
         ))
         .arg(format!(
             "--dart-define=E2E_WEB_ORIGIN={}",
-            stack.web_origin()
+            target.web_origin
         ))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -221,7 +248,11 @@ fn wait_listening(group: &mut Group, port: u16, timeout: Duration) -> Result<(),
                 "chromedriver: exited before it was ready ({status})"
             ));
         }
-        if std::net::TcpStream::connect(local_addr(port)).is_ok() {
+        // A connection to itself, which Linux can make to a free local port,
+        // is not chromedriver.
+        if std::net::TcpStream::connect(local_addr(port))
+            .is_ok_and(|stream| stream.local_addr().ok() != stream.peer_addr().ok())
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -246,4 +277,269 @@ fn collect(pipe: Box<dyn Read + Send>, output: &Arc<Mutex<String>>) -> JoinHandl
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    use crate::process::live_processes_in_group;
+
+    /// A fresh directory for one test's chromedriver log, removed on drop.
+    struct RunDir(PathBuf);
+
+    impl RunDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("e2e-drive-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("creating the run directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for RunDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn target(run_dir: &Path) -> Target<'_> {
+        Target {
+            run_dir,
+            web_port: 1,
+            registry_url: "http://127.0.0.1:1",
+            web_origin: "http://localhost:1",
+            stop_grace: Duration::from_secs(2),
+        }
+    }
+
+    /// `sh -c script`; the arguments the drive adds become `$0` onwards.
+    fn sh(script: &str) -> Program {
+        Program::new("sh").arg("-c").arg(script)
+    }
+
+    fn with_driver(chromedriver: Program) -> Drive {
+        Drive {
+            chromedriver,
+            driver_timeout: Duration::from_millis(300),
+            ..Drive::default()
+        }
+    }
+
+    fn assert_all_stopped(groups: &[u32]) {
+        for &group in groups {
+            let left = live_processes_in_group(group);
+            assert!(left.is_empty(), "group {group} still has {left:?}");
+        }
+    }
+
+    #[test]
+    fn a_chromedriver_that_cannot_start_is_not_started_and_has_no_log() {
+        let dir = RunDir::new("no-driver");
+        let drive = with_driver(Program::new(dir.0.join("no-such-chromedriver")));
+
+        let result = drive_to(&target(&dir.0), &drive);
+
+        assert!(
+            matches!(&result.outcome, DriveOutcome::NotStarted(why)
+                if why.starts_with("chromedriver: could not start")),
+            "{:?}",
+            result.outcome
+        );
+        let text = result.to_string();
+        assert!(text.starts_with("chromedriver: could not start"), "{text}");
+        assert!(text.contains("(no log at "), "{text}");
+        assert!(!result.passed());
+    }
+
+    #[test]
+    fn a_chromedriver_that_exits_early_is_not_started() {
+        let dir = RunDir::new("driver-exits");
+
+        let result = drive_to(&target(&dir.0), &with_driver(Program::new("true")));
+
+        assert!(
+            matches!(&result.outcome, DriveOutcome::NotStarted(why)
+                if why.starts_with("chromedriver: exited before it was ready")),
+            "{:?}",
+            result.outcome
+        );
+    }
+
+    #[test]
+    fn a_chromedriver_that_never_listens_is_not_started_and_is_stopped() {
+        let dir = RunDir::new("driver-silent");
+
+        let drive = Drive {
+            // Fails at once, should the wait wrongly end.
+            flutter: Program::new(dir.0.join("no-such-flutter")),
+            ..with_driver(sh("sleep 30"))
+        };
+
+        let result = drive_to(&target(&dir.0), &drive);
+
+        assert!(
+            matches!(&result.outcome, DriveOutcome::NotStarted(why)
+                if why.starts_with("chromedriver: did not listen on port")),
+            "{:?}",
+            result.outcome
+        );
+        assert_eq!(result.process_groups.len(), 1);
+        assert_all_stopped(&result.process_groups);
+    }
+
+    #[test]
+    fn a_chromedriver_whose_port_takes_connections_is_ready() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binding");
+        let port = listener.local_addr().expect("address").port();
+        let mut groups = Groups::new(Duration::from_secs(2));
+        let group = Group::spawn("chromedriver", &mut command(&sh("sleep 30"))).expect("spawn");
+
+        let ready = wait_listening(groups.push(group), port, Duration::from_secs(5));
+
+        assert_eq!(ready, Ok(()));
+        let ids = groups.ids();
+        groups.stop();
+        assert_all_stopped(&ids);
+    }
+
+    /// Runs `flutter` as the drive's Flutter, with no chromedriver, then stops
+    /// it as a drive does. Returns the outcome and the output.
+    fn flutter_run(name: &str, flutter: Program, time_limit: Duration) -> (DriveOutcome, String) {
+        let dir = RunDir::new(name);
+        let drive = Drive {
+            flutter,
+            time_limit,
+            ..Drive::default()
+        };
+        let mut groups = Groups::new(Duration::from_secs(2));
+        let output = Arc::new(Mutex::new(String::new()));
+        let mut readers = Vec::new();
+
+        let outcome = run_flutter(
+            &target(&dir.0),
+            &drive,
+            1,
+            &mut groups,
+            &output,
+            &mut readers,
+        );
+
+        let ids = groups.ids();
+        groups.stop();
+        for reader in readers {
+            reader.join().expect("a reader");
+        }
+        assert_all_stopped(&ids);
+        let output = output.lock().expect("the output").clone();
+        (outcome, output)
+    }
+
+    #[test]
+    fn flutter_exiting_zero_passes() {
+        let (outcome, _) = flutter_run(
+            "flutter-passes",
+            Program::new("true"),
+            Duration::from_secs(20),
+        );
+        assert!(matches!(outcome, DriveOutcome::Passed), "{outcome:?}");
+    }
+
+    #[test]
+    fn flutter_exiting_non_zero_fails_and_its_output_is_kept() {
+        let (outcome, output) = flutter_run(
+            "flutter-fails",
+            sh("echo \"to stdout $1 $5\"; echo to stderr >&2; exit 3"),
+            Duration::from_secs(20),
+        );
+        assert!(
+            matches!(outcome, DriveOutcome::Failed(status) if status.code() == Some(3)),
+            "{outcome:?}"
+        );
+        assert!(
+            output.contains(
+                "to stdout --driver=test_driver/integration_test.dart --web-hostname=localhost"
+            ),
+            "{output}"
+        );
+        assert!(output.contains("to stderr\n"), "{output}");
+    }
+
+    #[test]
+    fn flutter_past_the_time_limit_is_timed_out_and_stopped() {
+        let (outcome, _) = flutter_run("flutter-slow", sh("sleep 30"), Duration::from_millis(200));
+        assert!(
+            matches!(outcome, DriveOutcome::TimedOut(limit) if limit == Duration::from_millis(200)),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_flutter_that_cannot_start_is_not_started() {
+        let (outcome, _) = flutter_run(
+            "flutter-missing",
+            Program::new("/no-such-dir/flutter"),
+            Duration::from_secs(20),
+        );
+        assert!(
+            matches!(&outcome, DriveOutcome::NotStarted(why)
+                if why.starts_with("flutter drive: could not start")),
+            "{outcome:?}"
+        );
+    }
+
+    fn result(outcome: DriveOutcome) -> DriveResult {
+        DriveResult {
+            outcome,
+            output: "the output\n".to_owned(),
+            driver_log: "the log\n".to_owned(),
+            process_groups: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn each_outcome_is_described_with_the_output_and_the_log() {
+        let cases = [
+            (DriveOutcome::Passed, "flutter drive passed"),
+            (
+                DriveOutcome::Failed(ExitStatus::from_raw(3 << 8)),
+                "flutter drive failed (exit status: 3)",
+            ),
+            (
+                DriveOutcome::TimedOut(Duration::from_secs(600)),
+                "flutter drive did not finish within 600s and was stopped",
+            ),
+            (
+                DriveOutcome::NotStarted("chromedriver: why".to_owned()),
+                "chromedriver: why",
+            ),
+        ];
+        for (outcome, first) in cases {
+            let passed = matches!(outcome, DriveOutcome::Passed);
+            let result = result(outcome);
+            assert_eq!(result.passed(), passed);
+            assert_eq!(
+                result.to_string(),
+                format!(
+                    "{first}\n--- flutter drive output ---\nthe output\n\
+                     \n--- end of chromedriver log ---\nthe log\n"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_log_tail_is_the_last_hundred_lines() {
+        let dir = RunDir::new("log-tail");
+        let log = dir.0.join("chromedriver.log");
+        let lines: Vec<String> = (1..=150).map(|n| format!("line {n}")).collect();
+        std::fs::write(&log, lines.join("\n")).expect("writing the log");
+
+        let tail = log_tail(&log);
+
+        assert!(tail.starts_with("line 51\n"), "{tail}");
+        assert!(tail.ends_with("line 150\n"), "{tail}");
+        assert_eq!(tail.lines().count(), 100);
+    }
 }

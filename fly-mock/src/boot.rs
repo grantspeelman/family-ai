@@ -1,13 +1,11 @@
 //! Starting a Machine: the family app as a child process, on its own loopback
 //! address, with its volume mapped to a local directory.
 //!
-//! This crate does not declare tokio's `time` or `io-util` features, so waiting
-//! uses short `std::thread::sleep`s on the blocking pool, and the health check
-//! uses `TcpStream`'s `try_read` and `try_write`.
+//! This crate does not declare tokio's `time` feature, so waiting uses short
+//! `std::thread::sleep`s on the blocking pool.
 
 use std::{
     ffi::OsString,
-    io::ErrorKind,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     path::PathBuf,
     process::Stdio,
@@ -16,6 +14,7 @@ use std::{
 };
 
 use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
     process::{Child, Command},
 };
@@ -26,7 +25,7 @@ const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(10);
 /// The pause between health checks, and the longest single sleep.
 const TICK: Duration = Duration::from_millis(25);
 /// A status line longer than this is not a healthy family app.
-const MAX_STATUS_LINE: usize = 256;
+const MAX_STATUS_LINE: u64 = 256;
 
 /// Passed from the mock to the family app when set: the coverage output path,
 /// so child runs count in the `coverage` CI job, panic backtraces, and the
@@ -233,10 +232,10 @@ pub(crate) async fn start(plan: Plan) -> Result<Process, String> {
     let deadline = Instant::now() + plan.start_timeout;
     let failure = tokio::select! {
         () = poll_until_healthy(plan.addr.into()) => return Ok(Process { _child: child }),
-        status = child.wait() => match status {
-            Ok(status) => format!("family app exited before it was healthy: {status}; see the mock's output"),
-            Err(err) => format!("cannot wait for the family app: {err}"),
-        },
+        status = child.wait() => format!(
+            "family app exited before it was healthy: {}; see the mock's output",
+            exit_text(status)
+        ),
         () = sleep_until(deadline) => format!(
             "family app not healthy at {} within {:?}",
             plan.addr, plan.start_timeout
@@ -247,6 +246,15 @@ pub(crate) async fn start(plan: Plan) -> Result<Process, String> {
     Err(failure)
 }
 
+/// How a process that was waited for ended. Waiting fails only if the child
+/// was already reaped, which nothing here does; either way it is not running.
+fn exit_text(status: std::io::Result<std::process::ExitStatus>) -> String {
+    match status {
+        Ok(status) => status.to_string(),
+        Err(err) => format!("cannot wait for it: {err}"),
+    }
+}
+
 async fn poll_until_healthy(addr: SocketAddr) {
     while !healthz_ok(addr).await.unwrap_or(false) {
         sleep(TICK).await;
@@ -255,39 +263,16 @@ async fn poll_until_healthy(addr: SocketAddr) {
 
 /// Sends `GET /healthz` over plain HTTP/1.1 and checks for a `200` status line.
 async fn healthz_ok(addr: SocketAddr) -> std::io::Result<bool> {
-    let stream = TcpStream::connect(addr).await?;
+    let mut stream = TcpStream::connect(addr).await?;
     let request = format!("GET /healthz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
-    write_all(&stream, request.as_bytes()).await?;
-    let line = read_status_line(&stream).await?;
-    Ok(line.starts_with(b"HTTP/1.1 200 "))
-}
-
-async fn write_all(stream: &TcpStream, mut bytes: &[u8]) -> std::io::Result<()> {
-    while !bytes.is_empty() {
-        stream.writable().await?;
-        match stream.try_write(bytes) {
-            Ok(n) => bytes = &bytes[n..],
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(())
-}
-
-/// Reads up to the first line end, the end of the stream or `MAX_STATUS_LINE`.
-async fn read_status_line(stream: &TcpStream) -> std::io::Result<Vec<u8>> {
+    stream.write_all(request.as_bytes()).await?;
+    // Up to the first line end, the end of the stream or `MAX_STATUS_LINE`.
     let mut line = Vec::new();
-    let mut chunk = [0; MAX_STATUS_LINE];
-    while !line.contains(&b'\n') && line.len() < MAX_STATUS_LINE {
-        stream.readable().await?;
-        match stream.try_read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => line.extend_from_slice(&chunk[..n]),
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(line)
+    BufReader::new(stream)
+        .take(MAX_STATUS_LINE)
+        .read_until(b'\n', &mut line)
+        .await?;
+    Ok(line.starts_with(b"HTTP/1.1 200 "))
 }
 
 async fn sleep_until(deadline: Instant) {
@@ -304,4 +289,22 @@ async fn sleep_until(deadline: Instant) {
 /// waits for a running sleep.
 async fn sleep(duration: Duration) {
     let _ = tokio::task::spawn_blocking(move || std::thread::sleep(duration)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn an_exit_is_described_by_its_status() {
+        let status = std::process::ExitStatus::from_raw(3 << 8);
+        assert_eq!(exit_text(Ok(status)), "exit status: 3");
+    }
+
+    #[test]
+    fn a_failed_wait_is_described_by_its_error() {
+        let err = std::io::Error::other("no child");
+        assert_eq!(exit_text(Err(err)), "cannot wait for it: no child");
+    }
 }

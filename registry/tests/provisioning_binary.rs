@@ -3,11 +3,16 @@
 use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Output, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
 
+use diesel::{Connection, SqliteConnection, connection::SimpleConnection};
 use registry::accounts::{AccountStore, Status};
 use serde_json::{Value, json};
 
@@ -64,7 +69,7 @@ fn a_bad_machine_port_exits_naming_the_variable() {
     }
 }
 
-/// A running registry binary, killed on drop, with its stderr collected.
+/// A running registry binary, stopped on drop, with its stderr collected.
 struct Running {
     child: Child,
     base_url: String,
@@ -129,8 +134,20 @@ impl Running {
     }
 }
 
+/// SIGTERM first, so the registry exits cleanly and its coverage data is
+/// written, then SIGKILL if it is still running after a few seconds.
 impl Drop for Running {
     fn drop(&mut self) {
+        let _ = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -222,4 +239,71 @@ async fn the_binary_reads_the_allowed_origins() {
 
     assert!(response.status().is_success(), "{}", response.status());
     assert_eq!(response.headers()["access-control-allow-origin"], ORIGIN);
+}
+
+/// The store breaks while a Fly call is in flight: provisioning stops at the
+/// next store write, and both that failure and the failure to record it are
+/// logged, with no personal data.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_that_fails_during_provisioning_is_logged_without_personal_data() {
+    let gate = Arc::new(AtomicBool::new(false));
+    let open = gate.clone();
+    let (fly, log) =
+        common::stub(move |_| common::Reply::Gated(open.clone(), 200, "{}".to_owned())).await;
+    let db = common::fresh_db("binary-store-fails");
+    let mut command = registry();
+    command
+        .env("REGISTRY_DB_PATH", &db)
+        .env("FLY_API_HOSTNAME", &fly);
+    let running = Running::start(command);
+
+    let created = running
+        .graphql(
+            "mutation($e: String!, $f: String!) { createAccount(email: $e, familyName: $f) { id } }",
+            json!({ "e": EMAIL, "f": FAMILY }),
+        )
+        .await;
+    let id = created["data"]["createAccount"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{created}"))
+        .to_owned();
+    SqliteConnection::establish(db.to_str().unwrap())
+        .unwrap()
+        .batch_execute("DROP TABLE accounts")
+        .unwrap();
+    gate.store(true, Ordering::SeqCst);
+    let unrecorded = format!("cannot record provisioning of account {id}");
+    let stderr = running.wait_for(&unrecorded).await;
+
+    assert!(stderr.contains(&unrecorded), "stderr: {stderr}");
+    let failed = format!("provisioning account {id} failed: account database error");
+    assert!(stderr.contains(&failed), "stderr: {stderr}");
+    assert_eq!(log.lock().unwrap().len(), 1, "only create app was sent");
+    for value in [EMAIL, FAMILY, TOKEN_MARKER] {
+        assert!(!stderr.contains(value), "{value} is in stderr");
+    }
+}
+
+/// A CA bundle with no valid certificate leaves the HTTP client unbuildable.
+#[test]
+fn a_ca_bundle_with_no_valid_certificate_exits_without_the_token() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("binary-bad-ca");
+    std::fs::create_dir_all(&dir).unwrap();
+    let bundle = dir.join("bad.pem");
+    std::fs::write(
+        &bundle,
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+
+    let output = registry()
+        .env("REGISTRY_DB_PATH", common::fresh_db("binary-bad-ca"))
+        .env("FLY_API_HOSTNAME", "http://127.0.0.1:9")
+        .env("SSL_CERT_FILE", &bundle)
+        .env("SSL_CERT_DIR", dir.join("no-such-dir"))
+        .output()
+        .unwrap();
+
+    // Exits 1, names the failure and leaves out the token.
+    assert_clean_failure(&output, "cannot build the HTTP client");
 }
