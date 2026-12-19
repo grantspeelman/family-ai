@@ -29,6 +29,20 @@ curl -s -H 'Content-Type: application/json' \
 # {"data":{"apiVersion":"0.1.0"}}
 ```
 
+### Request limits
+
+`POST /graphql` refuses requests over these limits before any resolver runs. They are code constants in `src/lib.rs`.
+
+| Limit | Constant | Value | Over it |
+| --- | --- | --- | --- |
+| Body size | `MAX_BODY_BYTES` | 16 KiB | HTTP `413` with no GraphQL response. The body is read up to the limit before it is parsed, with or without a `Content-Length`. |
+| Query depth | `MAX_QUERY_DEPTH` | 16 nested fields | HTTP `200`, `data` null and one error, `Query is nested too deep.` |
+| Query complexity | `MAX_QUERY_COMPLEXITY` | 300, each selected field counting 1 | HTTP `200`, `data` null and one error, `Query is too complex.` |
+
+The registry's own queries nest 2 deep and score under 10. The limits are set so the standard introspection query that schema tooling sends still works: with every option on it nests 15 deep and scores 227. Depth and complexity apply to each request in a batch on its own, and the body size limit bounds the batch as a whole.
+
+A refused request does not count against the `createAccount` rate limit: that limit is counted inside `createAccount`, and a refused request never reaches it. Such a request does no work past reading and checking the body, and tells the caller nothing about accounts, so it needs no count of its own.
+
 ### createAccount
 
 Creates an account from an email and a family name. Surrounding whitespace is trimmed from both, and the trimmed values are what is checked and stored. The email check is a sanity check only, with no confirmation mail.

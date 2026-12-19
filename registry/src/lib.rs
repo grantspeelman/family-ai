@@ -10,13 +10,16 @@ mod schema;
 use std::net::SocketAddr;
 
 use accounts::{AccountStore, StoreError};
+use async_graphql::http::{MultipartOptions, receive_batch_body};
 use async_graphql::{
     Context, EmptySubscription, Enum, ErrorExtensions, ID, Object, Schema, SimpleObject,
 };
-use async_graphql_axum::{GraphQLBatchRequest, GraphQLResponse, rejection::GraphQLRejection};
+use async_graphql_axum::{GraphQLResponse, rejection::GraphQLRejection};
 use axum::{
     Router,
-    extract::{ConnectInfo, FromRequest, Request, State},
+    body::Bytes,
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Request, State},
+    http::header,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -248,6 +251,26 @@ fn is_valid_email(email: &str) -> bool {
 
 pub type RegistrySchema = Schema<Query, Mutation, EmptySubscription>;
 
+/// The deepest field nesting a GraphQL operation may have. The registry's own
+/// queries nest 2 deep. The standard introspection query that schema tooling
+/// sends nests 15 deep, through `fields`, `args`, `type` and a chain of 9
+/// `ofType`. One level more lets that through with a little room, since the
+/// schema has no recursive types of its own.
+pub const MAX_QUERY_DEPTH: usize = 16;
+
+/// The highest complexity a GraphQL operation may have, where each selected
+/// field counts 1. The standard introspection query scores 227 with every
+/// option on, and the registry's own queries under 10. 300 lets those through
+/// and stops, for example, a query with hundreds of aliased `accountStatus`
+/// fields, each of which reads the database.
+pub const MAX_QUERY_COMPLEXITY: usize = 300;
+
+/// The largest `POST /graphql` body accepted, in bytes. A `createAccount`
+/// call with the longest allowed email and family name is under 1 KiB, and
+/// the standard introspection query under 2 KiB. 16 KiB leaves room for
+/// those and small batches, and bounds what is buffered before parsing.
+pub const MAX_BODY_BYTES: usize = 16 * 1024;
+
 /// Builds the GraphQL schema, with `store` and `provisioner` as shared data
 /// for the resolvers and the default `createAccount` rate limit. Without a
 /// provisioner, `createAccount` returns `PROVISIONING_UNAVAILABLE` and stores
@@ -268,6 +291,8 @@ pub fn schema_with_rate_limit(
         .data(store)
         .data(provisioner)
         .data(limiter)
+        .limit_depth(MAX_QUERY_DEPTH)
+        .limit_complexity(MAX_QUERY_COMPLEXITY)
         .finish()
 }
 
@@ -297,7 +322,7 @@ pub fn app_with_rate_limit(
     limiter: RateLimiter,
 ) -> Router {
     let schema = schema_with_rate_limit(store, provisioner, limiter);
-    let graphql = post(graphql_handler);
+    let graphql = post(graphql_handler).layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
     // On the route, not the router, so other paths get no CORS headers. A
     // method router's layer also wraps its 405 fallback, so it sees OPTIONS.
     let graphql = match allowed.layer() {
@@ -311,18 +336,28 @@ pub fn app_with_rate_limit(
 }
 
 /// Runs a GraphQL request, or a batch of them, with the caller's [`Client`]
-/// as request data for the rate limit.
+/// as request data for the rate limit. The body is read in full first, up to
+/// [`MAX_BODY_BYTES`]: a larger one gets `413` before any GraphQL parsing.
 async fn graphql_handler(State(schema): State<RegistrySchema>, request: Request) -> Response {
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(peer)| *peer);
     let client = Client::from_request(request.headers(), peer);
-    match GraphQLBatchRequest::<GraphQLRejection>::from_request(request, &()).await {
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    // `Bytes` honours the route's `DefaultBodyLimit` and answers `413` past it.
+    let body = match Bytes::from_request(request, &()).await {
+        Ok(body) => body,
+        Err(rejection) => return rejection.into_response(),
+    };
+    match receive_batch_body(content_type, body.as_ref(), MultipartOptions::default()).await {
         Ok(batch) => {
-            GraphQLResponse::from(schema.execute_batch(batch.into_inner().data(client)).await)
-                .into_response()
+            GraphQLResponse::from(schema.execute_batch(batch.data(client)).await).into_response()
         }
-        Err(rejection) => rejection.into_response(),
+        Err(error) => GraphQLRejection(error).into_response(),
     }
 }
