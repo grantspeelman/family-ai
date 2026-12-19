@@ -333,10 +333,11 @@ impl Stack {
         &self.fly_mock_data
     }
 
-    /// Starts another family app, from the same program as the stack's, on `data_dir`, on a
-    /// free port on 127.0.0.1, and waits for its `/healthz`. It is one of the
-    /// stack's process groups, so it stops when the stack is dropped. Returns
-    /// its base URL and the time from spawn to its first `200` on `/healthz`.
+    /// Starts another family app, from the same program as the stack's, on
+    /// `data_dir`, on a free port on 127.0.0.1, and waits for its `/healthz`.
+    /// It is one of the stack's process groups, so it stops when the stack is
+    /// dropped. Returns its base URL and the time from spawn to its first
+    /// `200` on `/healthz`.
     ///
     /// The directory must exist: the family app never creates it. The other
     /// family apps already on it keep running.

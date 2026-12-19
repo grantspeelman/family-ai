@@ -1,19 +1,20 @@
-//! The persistence re-check: a note written to a family's volume is still
-//! there after the family app has been left idle, both from the running
-//! Machine and from a fresh family app started on the same volume directory.
+//! A note written to a family's volume is read back by a fresh family app
+//! started on the same volume directory, so the row is on disk, not only in
+//! the running process. A restart's startup on an existing volume is timed as
+//! `restart.family-app`.
 //!
-//! The idle wait is `E2E_IDLE_WAIT_SECS`, a few seconds by default, so the
-//! `e2e` CI job's `--include-ignored` run stays quick; the scheduled
-//! persistence workflow sets an hour. The live test is ignored by default,
-//! because it needs the built services. The parsing and comparison tests need
-//! no running services and run in every `cargo test`.
+//! This is not an idle-persistence check: the Fly mock never stops a Machine
+//! or detaches its volume. That is a manual check on Fly staging; see
+//! `e2e/README.md`.
+//!
+//! The live test is ignored by default, because it needs the built services;
+//! the `e2e` CI job runs it with `--include-ignored`. The comparison and
+//! volume tests need no running services and run in every `cargo test`.
 //!
 //! Failure messages name the step and give only HTTP statuses, account
 //! statuses, GraphQL error codes and the names of fields that differ: never
 //! the email, the family name or a response body.
 
-use std::ffi::OsString;
-use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,18 +22,9 @@ use e2e::{Options, Stack, Timings, fly_call_timings, live_processes_in_group, on
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
-/// The variable that sets the idle wait, in whole seconds.
-const IDLE_WAIT_VAR: &str = "E2E_IDLE_WAIT_SECS";
-/// The idle wait when the variable is unset: short, for local runs and the
-/// `e2e` CI job.
-const DEFAULT_IDLE_WAIT: Duration = Duration::from_secs(5);
-
-const STEP_CREATE: &str = "step 1/6 (create account)";
-const STEP_WRITE: &str = "step 2/6 (write note)";
-const STEP_IDLE: &str = "step 3/6 (idle)";
-const STEP_REGISTRY: &str = "step 4/6 (registry again)";
-const STEP_READ: &str = "step 5/6 (read note)";
-const STEP_VOLUME: &str = "step 6/6 (same volume)";
+const STEP_CREATE: &str = "step 1/3 (create account)";
+const STEP_WRITE: &str = "step 2/3 (write note)";
+const STEP_VOLUME: &str = "step 3/3 (same volume)";
 
 /// The fields a note read back must share with the note written.
 const NOTE_FIELDS: [&str; 3] = ["id", "body", "created_at"];
@@ -52,21 +44,6 @@ const CREATE_ACCOUNT: &str = "mutation($email: String!, $familyName: String!) { 
     createAccount(email: $email, familyName: $familyName) { id status } }";
 const ACCOUNT_STATUS: &str = "query($id: ID!) { accountStatus(id: $id) { status address } }";
 
-/// The idle wait from the variable's value: the default if unset, else a
-/// whole number of seconds.
-fn idle_wait_from(value: Option<OsString>) -> Result<Duration, String> {
-    let Some(value) = value else {
-        return Ok(DEFAULT_IDLE_WAIT);
-    };
-    value
-        .to_str()
-        .and_then(|text| text.parse::<u64>().ok())
-        .map(Duration::from_secs)
-        .ok_or_else(|| {
-            format!("{IDLE_WAIT_VAR} must be a whole number of seconds, such as 3600: {value:?}")
-        })
-}
-
 /// A plain HTTP client. It sends no `Origin` header, and it bypasses any
 /// proxy in the environment, because every service is on loopback.
 fn client() -> Client {
@@ -85,12 +62,6 @@ fn unique() -> String {
     format!("{}-{nanos}", std::process::id())
 }
 
-/// One line straight to stderr, which libtest does not capture, so progress
-/// shows up in a long scheduled run's log.
-fn progress(line: &str) {
-    let _ = writeln!(std::io::stderr().lock(), "e2e-persistence: {line}");
-}
-
 /// Posts a GraphQL request and returns `data.<field>`. A failure gives only
 /// the HTTP status and the number and codes of any GraphQL errors, never the
 /// body, which holds account data such as the email.
@@ -107,7 +78,7 @@ async fn graphql(
         .json(&json!({ "query": query, "variables": variables }))
         .send()
         .await
-        .map_err(|err| format!("{step}: {field}: the request failed: {err}"))?;
+        .map_err(|err| format!("{step}: {field}: the request failed: {}", err.without_url()))?;
     let status = response.status();
     if status != StatusCode::OK {
         return Err(format!("{step}: {field}: expected HTTP 200, got {status}"));
@@ -152,21 +123,21 @@ fn ready_address(account: &Value) -> Option<&str> {
         .filter(|address| !address.is_empty())
 }
 
-/// Step 1: creates an account, polls until it is `READY`, and returns its id,
-/// its address and the time from sending `createAccount` to seeing `READY`.
+/// Step 1: creates an account, polls until it is `READY`, and returns its
+/// address and the time from sending `createAccount` to seeing `READY`.
 async fn create_account(
     client: &Client,
     registry_url: &str,
     run: &str,
-) -> Result<(String, String, Duration), String> {
-    let email = format!("persistence-{run}@example.com");
+) -> Result<(String, Duration), String> {
+    let email = format!("volume-restart-{run}@example.com");
     let started = Instant::now();
     let created = graphql(
         STEP_CREATE,
         client,
         registry_url,
         CREATE_ACCOUNT,
-        json!({ "email": email, "familyName": "Persistence Family" }),
+        json!({ "email": email, "familyName": "Volume Restart Family" }),
         "createAccount",
     )
     .await?;
@@ -191,7 +162,7 @@ async fn create_account(
         )
         .await?;
         if let Some(address) = ready_address(&account) {
-            return Ok((id, address.to_owned(), started.elapsed()));
+            return Ok((address.to_owned(), started.elapsed()));
         }
         if account["status"].as_str() != Some("PROVISIONING") {
             return Err(format!(
@@ -229,7 +200,7 @@ async fn write_note(client: &Client, address: &str, body: &str) -> Result<Value,
         .json(&json!({ "body": body }))
         .send()
         .await
-        .map_err(|err| format!("{STEP_WRITE}: POST /notes failed: {err}"))?;
+        .map_err(|err| format!("{STEP_WRITE}: POST /notes failed: {}", err.without_url()))?;
     let status = response.status();
     if status != StatusCode::CREATED {
         return Err(format!(
@@ -256,14 +227,14 @@ async fn write_note(client: &Client, address: &str, body: &str) -> Result<Value,
     Ok(note)
 }
 
-/// Steps 5 and 6: reads `written` back from the family app at `base` and
+/// Step 3: reads `written` back from the family app at `base` and
 /// checks its `id`, `body` and `created_at` match.
 async fn read_note(step: &str, client: &Client, base: &str, written: &Value) -> Result<(), String> {
     let response = client
         .get(format!("{base}/notes/{}", written["id"]))
         .send()
         .await
-        .map_err(|err| format!("{step}: GET /notes/{{id}} failed: {err}"))?;
+        .map_err(|err| format!("{step}: GET /notes/{{id}} failed: {}", err.without_url()))?;
     let status = response.status();
     if status != StatusCode::OK {
         return Err(format!(
@@ -283,49 +254,19 @@ async fn read_note(step: &str, client: &Client, base: &str, written: &Value) -> 
     Ok(())
 }
 
-/// Step 4: the account is still `READY` at the same address.
-fn check_still_ready(account: &Value, address: &str) -> Result<(), String> {
-    match ready_address(account) {
-        Some(now) if now == address => Ok(()),
-        Some(_) => Err(format!(
-            "{STEP_REGISTRY}: expected READY at the address from step 1, got READY at another address"
-        )),
-        None => Err(format!(
-            "{STEP_REGISTRY}: expected READY at the address from step 1, got {}",
-            status_of(account)
-        )),
-    }
-}
-
-/// The six steps against a running stack. Each timing is recorded in
+/// The three steps against a running stack. Each timing is recorded in
 /// `timings` as soon as it is known, so a failure still logs the ones before.
-async fn recheck(stack: &mut Stack, idle: Duration, timings: &mut Timings) -> Result<(), String> {
+async fn write_then_restart(stack: &mut Stack, timings: &mut Timings) -> Result<(), String> {
     let client = client();
     let registry_url = stack.registry_url().to_owned();
     let run = unique();
 
-    let (id, address, cold_boot) = create_account(&client, &registry_url, &run).await?;
+    let (address, cold_boot) = create_account(&client, &registry_url, &run).await?;
     timings.record(COLD_BOOT_TOTAL, cold_boot);
     timings.extend(fly_call_timings(FLY_PREFIX, &stack.fly_api_calls()));
     timings.extend(stack.startup_timings().clone());
 
-    let note = write_note(&client, &address, &format!("persistence {run}")).await?;
-
-    progress(&format!("{STEP_IDLE}: idling for {}s", idle.as_secs()));
-    tokio::time::sleep(idle).await;
-
-    let account = graphql(
-        STEP_REGISTRY,
-        &client,
-        &registry_url,
-        ACCOUNT_STATUS,
-        json!({ "id": id }),
-        "accountStatus",
-    )
-    .await?;
-    check_still_ready(&account, &address)?;
-
-    read_note(STEP_READ, &client, &address, &note).await?;
+    let note = write_note(&client, &address, &format!("volume restart {run}")).await?;
 
     let volume = only_volume_dir(stack.fly_mock_data_dir())
         .map_err(|err| format!("{STEP_VOLUME}: {err}"))?;
@@ -338,12 +279,10 @@ async fn recheck(stack: &mut Stack, idle: Duration, timings: &mut Timings) -> Re
 
 #[tokio::test]
 #[ignore = "needs the built services; see e2e/README.md"]
-async fn a_note_outlives_an_idle_family_app_and_a_fresh_process_on_its_volume() {
-    let idle =
-        idle_wait_from(std::env::var_os(IDLE_WAIT_VAR)).unwrap_or_else(|err| panic!("{err}"));
+async fn a_fresh_family_app_on_the_volume_reads_the_note_back() {
     let mut stack = Stack::start(&Options::default()).unwrap_or_else(|err| panic!("{err}"));
     let mut timings = Timings::new();
-    let result = recheck(&mut stack, idle, &mut timings).await;
+    let result = write_then_restart(&mut stack, &mut timings).await;
     timings.print();
 
     let groups = stack.process_groups();
@@ -368,33 +307,6 @@ fn expect_err<T: std::fmt::Debug>(result: Result<T, String>) -> String {
 }
 
 #[test]
-fn the_idle_wait_defaults_to_a_few_seconds() {
-    let wait = idle_wait_from(None).expect("the default");
-    assert_eq!(wait, DEFAULT_IDLE_WAIT);
-    assert!(
-        wait > Duration::ZERO && wait <= Duration::from_secs(10),
-        "{wait:?}"
-    );
-}
-
-#[test]
-fn the_idle_wait_is_whole_seconds() {
-    assert_eq!(
-        idle_wait_from(Some("3600".into())),
-        Ok(Duration::from_secs(3600))
-    );
-    assert_eq!(idle_wait_from(Some("0".into())), Ok(Duration::ZERO));
-}
-
-#[test]
-fn an_invalid_idle_wait_names_the_variable() {
-    for value in ["", "abc", "-1", "1.5", "1h", " 60"] {
-        let err = expect_err(idle_wait_from(Some(value.into())));
-        assert!(err.contains(IDLE_WAIT_VAR), "{value:?}: {err}");
-    }
-}
-
-#[test]
 fn a_note_matches_only_with_the_same_id_body_and_created_at() {
     let written = json!({ "id": 7, "body": "hi", "created_at": "2026-12-17T10:00:00Z" });
     assert!(differing_fields(&written, &written).is_empty());
@@ -410,29 +322,6 @@ fn a_note_matches_only_with_the_same_id_body_and_created_at() {
     );
     let no_time = json!({ "id": 7, "body": "hi", "created_at": null });
     assert_eq!(differing_fields(&no_time, &no_time), ["created_at"]);
-}
-
-#[test]
-fn step_4_wants_ready_at_the_same_address() {
-    let address = "http://127.1.2.3:8080";
-    let ready = |address: &str| json!({ "status": "READY", "address": address });
-    assert_eq!(check_still_ready(&ready(address), address), Ok(()));
-
-    let moved = expect_err(check_still_ready(&ready("http://127.9.9.9:8080"), address));
-    assert!(moved.starts_with(STEP_REGISTRY), "{moved}");
-    assert!(
-        !moved.contains("127."),
-        "the message leaks an address: {moved}"
-    );
-
-    let failed = expect_err(check_still_ready(&json!({ "status": "FAILED" }), address));
-    assert!(
-        failed.starts_with(STEP_REGISTRY) && failed.contains("FAILED"),
-        "{failed}"
-    );
-
-    let gone = expect_err(check_still_ready(&Value::Null, address));
-    assert!(gone.contains("no such account"), "{gone}");
 }
 
 #[tokio::test]
@@ -453,6 +342,10 @@ async fn reading_from_a_closed_port_names_the_step() {
         .await,
     );
     assert!(err.starts_with(STEP_VOLUME), "{err}");
+    assert!(
+        !err.contains(&port.to_string()),
+        "the message leaks the URL: {err}"
+    );
 }
 
 #[test]
