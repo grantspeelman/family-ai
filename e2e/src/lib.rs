@@ -23,7 +23,8 @@ mod recorder;
 mod timing;
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::fmt;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -100,14 +101,14 @@ fn built_dir() -> PathBuf {
         .ok()
         .and_then(|exe| {
             let dir = exe.parent()?;
-            let dir = if dir.ends_with("deps") {
-                dir.parent()?
-            } else {
-                dir
-            };
+            // Out of `deps`, if it is there.
+            let dir = dir
+                .parent()
+                .filter(|_| dir.ends_with("deps"))
+                .unwrap_or(dir);
             Some(dir.to_path_buf())
         })
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug"))
+        .unwrap_or(Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug"))
 }
 
 /// How to start the stack.
@@ -384,12 +385,11 @@ const RESTARTED_FAMILY_APP: &str = "family-app (restart)";
 /// A message naming `root`, if it can't be read or does not hold exactly
 /// one directory.
 pub fn only_volume_dir(root: &Path) -> Result<PathBuf, String> {
-    let entries = std::fs::read_dir(root)
-        .map_err(|err| format!("reading the volume root {}: {err}", root.display()))?;
+    let reading = format!("reading the volume root {}", root.display());
+    let entries = context(std::fs::read_dir(root), &reading)?;
     let mut dirs = Vec::new();
     for entry in entries {
-        let entry =
-            entry.map_err(|err| format!("reading the volume root {}: {err}", root.display()))?;
+        let entry = context(entry, &reading)?;
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             dirs.push(entry.path());
         }
@@ -404,7 +404,7 @@ pub fn only_volume_dir(root: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn command(program: &Program) -> Command {
+pub(crate) fn command(program: &Program) -> Command {
     let mut command = Command::new(&program.path);
     command.args(&program.args);
     command
@@ -469,25 +469,29 @@ fn status_line(addr: SocketAddr, path: &str) -> Option<String> {
     stream.set_write_timeout(Some(limit)).ok()?;
     let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).ok()?;
+    // Up to the first line end, the end of the stream or 256 bytes.
     let mut buf = Vec::new();
-    let mut chunk = [0; 128];
-    while !buf.contains(&b'\n') && buf.len() < 256 {
-        let n = stream.read(&mut chunk).ok()?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
+    BufReader::new(stream)
+        .take(256)
+        .read_until(b'\n', &mut buf)
+        .ok()?;
     let text = String::from_utf8_lossy(&buf);
     Some(text.lines().next()?.to_owned())
 }
 
 /// A port the OS reports free on 127.0.0.1, released for a child to bind.
 pub(crate) fn free_port() -> Result<u16, String> {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .map(|addr| addr.port())
-        .map_err(|err| format!("finding a free port: {err}"))
+    let addr = TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr());
+    context(addr, "finding a free port").map(|addr| addr.port())
+}
+
+/// `result`, with its error as text after `what`, such as
+/// `finding a free port: <error>`.
+pub(crate) fn context<T>(
+    result: Result<T, impl fmt::Display>,
+    what: impl fmt::Display,
+) -> Result<T, String> {
+    result.map_err(|err| format!("{what}: {err}"))
 }
 
 fn local_addr(port: u16) -> SocketAddr {
@@ -507,14 +511,15 @@ impl RunDir {
             .map_or(0, |d| d.as_nanos());
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("e2e-{}-{n}-{nanos}", std::process::id()));
-        std::fs::create_dir(&path)
-            .map_err(|err| format!("creating the run directory {}: {err}", path.display()))?;
+        let what = format!("creating the run directory {}", path.display());
+        context(std::fs::create_dir(&path), what)?;
         Ok(Self { path })
     }
 
     fn subdir(&self, name: &str) -> Result<PathBuf, String> {
         let path = self.path.join(name);
-        std::fs::create_dir(&path).map_err(|err| format!("creating {}: {err}", path.display()))?;
+        let what = format!("creating {}", path.display());
+        context(std::fs::create_dir(&path), what)?;
         Ok(path)
     }
 }

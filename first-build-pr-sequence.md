@@ -35,7 +35,7 @@ Also in PR 0:
 | # | PR | Notes |
 | --- | --- | --- |
 | 1 | Scaffold the registry app | Done (merged). Empty GraphQL schema, deployable. No logic yet. |
-| 2 | Workspace tooling | Done (merged). Linting, duplication detection, complexity detection, coverage reporting, a dependency license check against the AGPL-compatible allowlist, wired into CI. Split into #45–#49, one job per tool. |
+| 2 | Workspace tooling | Done (merged). Linting, duplication detection, complexity detection, a 100% workspace line-coverage floor that every PR must keep (#142), a dependency license check against the AGPL-compatible allowlist, wired into CI. Split into #45–#49, one job per tool. |
 | 3 | Account creation mutation | Done (merged). Minimal — email and family name, stored in the registry's own metadata store. No Fly integration yet. |
 | 4 | Fly mock service | Done (merged). Imitates the create-app, create-volume, create-Machine endpoints. Actually boots the real family Rust app as its "Machine" and hands back its address. No Firecracker — API shape only. Split into #50, #54 and #59: the crate skeleton, the API endpoints, then wiring it to actually spawn the family app. |
 | 5 | Fly integration on the registry | Done (merged). Account creation calls the mock's API to create the family's app, volume and Machine. Swapping the mock for real Fly later shouldn't change this code, only the base URL. |

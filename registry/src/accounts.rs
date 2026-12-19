@@ -401,14 +401,24 @@ fn pool(path: &Path) -> Result<Pool, StoreError> {
         .create_timeout(Some(ACQUIRE_TIMEOUT))
         .post_create(Hook::async_fn(|conn, _| {
             Box::pin(async move {
-                conn.interact(|conn| conn.batch_execute(CONNECTION_PRAGMAS))
-                    .await
-                    .map_err(|err| HookError::message(interact_error(err).to_string()))?
-                    .map_err(|err| HookError::message(format!("cannot set pragmas: {err}")))
+                pragmas_set(
+                    conn.interact(|conn| conn.batch_execute(CONNECTION_PRAGMAS))
+                        .await,
+                )
             })
         }))
         .build()
-        .map_err(|error| StoreError::Database(Box::new(error)))
+        .map_err(Box::from)
+        .map_err(StoreError::Database)
+}
+
+/// The hook result for setting [`CONNECTION_PRAGMAS`] on a new connection.
+fn pragmas_set(set: Result<QueryResult<()>, InteractError>) -> Result<(), HookError> {
+    match set {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(HookError::message(format!("cannot set pragmas: {err}"))),
+        Err(err) => Err(HookError::message(interact_error(err).to_string())),
+    }
 }
 
 /// The form of an email that uniqueness compares: it folds letter case in any
@@ -456,14 +466,6 @@ mod tests {
         }
     }
 
-    #[derive(QueryableByName, Debug, PartialEq)]
-    struct Settings {
-        #[diesel(sql_type = BigInt)]
-        foreign_keys: i64,
-        #[diesel(sql_type = BigInt)]
-        busy_timeout: i64,
-    }
-
     #[tokio::test]
     async fn every_pooled_connection_enforces_foreign_keys_and_waits_when_busy() {
         let (_removed, store) = fresh("settings").await;
@@ -472,25 +474,48 @@ mod tests {
         let second = store.pool.get().await.unwrap();
 
         for conn in [first, second] {
-            let settings: Settings = conn
+            let settings: (i64, i64) = conn
                 .interact(|conn| {
-                    diesel::sql_query(
-                        "SELECT (SELECT foreign_keys FROM pragma_foreign_keys) AS foreign_keys, \
-                         (SELECT timeout FROM pragma_busy_timeout) AS busy_timeout",
-                    )
+                    diesel::select((
+                        diesel::dsl::sql::<BigInt>(
+                            "(SELECT foreign_keys FROM pragma_foreign_keys)",
+                        ),
+                        diesel::dsl::sql::<BigInt>("(SELECT timeout FROM pragma_busy_timeout)"),
+                    ))
                     .get_result(conn)
                 })
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                settings,
-                Settings {
-                    foreign_keys: 1,
-                    busy_timeout: 5000
-                }
-            );
+            assert_eq!(settings, (1, 5000), "(foreign_keys, busy_timeout)");
         }
+    }
+
+    /// The hook's error message; fails if the hook passed or failed some
+    /// other way.
+    fn hook_message(result: Result<(), HookError>) -> String {
+        assert!(matches!(&result, Err(HookError::Message(_))), "{result:?}");
+        result.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn pragmas_that_are_set_pass_the_hook() {
+        assert!(pragmas_set(Ok(Ok(()))).is_ok());
+    }
+
+    #[test]
+    fn pragmas_that_fail_fail_the_hook_with_the_error() {
+        let result = pragmas_set(Ok(Err(diesel::result::Error::NotFound)));
+        assert_eq!(hook_message(result), "cannot set pragmas: Record not found");
+    }
+
+    #[test]
+    fn a_panicked_pragma_task_fails_the_hook() {
+        let result = pragmas_set(Err(InteractError::Panic(Box::new("boom"))));
+        assert!(
+            hook_message(result).starts_with("database task failed"),
+            "the interact error's text"
+        );
     }
 
     #[tokio::test]
@@ -513,12 +538,10 @@ mod tests {
             .await
             .unwrap_err();
 
-        let StoreError::Database(inner) = &error else {
-            panic!("got {error:?}");
-        };
         assert!(
-            inner.to_string().contains("database task failed"),
-            "{inner}"
+            matches!(&error, StoreError::Database(inner)
+                if inner.to_string().contains("database task failed")),
+            "got {error:?}"
         );
         // The store still works afterwards.
         assert!(store.get(1).await.unwrap().is_none());
