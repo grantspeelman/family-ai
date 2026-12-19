@@ -67,14 +67,17 @@ type Mutation {
 	whitespace is trimmed from both. The account comes back as
 	`PROVISIONING` while its family app is set up in the background; poll
 	`accountStatus` for the outcome. Errors carry `extensions.code`:
-	`INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200 characters),
-	`PROVISIONING_UNAVAILABLE` (the registry has no Fly API configured),
-	`PROVISIONING_BUSY` (3 accounts are already provisioning; nothing is
-	stored, try again later), `ACCOUNT_LIMIT_REACHED` (the registry
-	already holds 5 accounts, whatever their status; nothing is stored),
-	`EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`. They are checked
-	in that order, so a full registry reports `ACCOUNT_LIMIT_REACHED` even
-	for a taken email.
+	`RATE_LIMITED` (this client has made too many calls, 10 per 15 minutes
+	by default, whatever their outcome; nothing is stored, try again
+	later), `INVALID_EMAIL`, `INVALID_FAMILY_NAME` (empty or over 200
+	characters), `PROVISIONING_UNAVAILABLE` (the registry has no Fly API
+	configured), `PROVISIONING_BUSY` (3 accounts are already provisioning;
+	nothing is stored, try again later), `ACCOUNT_LIMIT_REACHED` (the
+	registry already holds 5 accounts, whatever their status; nothing is
+	stored), `EMAIL_TAKEN` (ignoring letter case) or `INTERNAL`. They are
+	checked in that order, so a rate-limited call reports `RATE_LIMITED`
+	whatever its inputs, and a full registry reports
+	`ACCOUNT_LIMIT_REACHED` even for a taken email.
 	"""
 	createAccount(email: String!, familyName: String!): Account!
 }
