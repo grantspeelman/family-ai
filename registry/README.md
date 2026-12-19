@@ -10,7 +10,7 @@ From the repo root:
 REGISTRY_DB_PATH=target/registry.db cargo run -p registry
 ```
 
-`REGISTRY_DB_PATH` is required, including for `cargo run`: it is the SQLite database file, created if it does not exist. If it is unset or empty, or the database cannot be opened, the registry prints the cause to stderr and exits non-zero before it starts listening. Before listening it also applies pending migrations from `migrations/` with Diesel; `family-app/README.md` explains the migration layout and rules, which are the same here.
+`REGISTRY_DB_PATH` is required, including for `cargo run`: it is the SQLite database file, created if it does not exist. Its parent directory must already exist: the registry creates the file but not the directory, so a path in a missing directory fails with `unable to open database file`. If it is unset or empty, or the database cannot be opened, the registry prints the cause to stderr and exits non-zero before it starts listening. Before listening it also applies pending migrations from `migrations/` with Diesel; `family-app/README.md` explains the migration layout and rules, which are the same here.
 
 Without `FLY_API_HOSTNAME`, the registry starts but logs that provisioning is disabled, and `createAccount` returns `PROVISIONING_UNAVAILABLE`. See [Provisioning](#provisioning) for running it against the Fly mock.
 
@@ -56,7 +56,13 @@ curl -s -H 'Content-Type: application/json' \
 
 The account is always returned as `PROVISIONING`. Poll `accountStatus` to learn when its family app is ready.
 
-Errors come back as GraphQL errors with `data` null and a stable `extensions.code`. Messages never contain the submitted values.
+Errors come back as GraphQL errors with `data` null and a stable `extensions.code`. Messages never contain the submitted values. Sending the request above a second time gives:
+
+```json
+{"data":null,"errors":[{"message":"An account with this email already exists.","locations":[{"line":1,"column":12}],"path":["createAccount"],"extensions":{"code":"EMAIL_TAKEN"}}]}
+```
+
+`locations` points at `createAccount` in the query text, so it changes with the query's layout.
 
 | Code | When |
 | --- | --- |
@@ -187,4 +193,10 @@ docker run --rm -p 127.0.0.1:8080:8080 family-ai-registry
 
 The image is for production only: the build stage compiles the registry with the Rust image named in the Dockerfile, and the final stage holds only the binary on `debian:trixie-slim`. A new workspace crate needs no change to the Dockerfile. Its `members` stage copies every directory that holds a `Cargo.toml`, so cargo can load the whole workspace, and the Dockerfile's header explains how.
 
-The image listens on `0.0.0.0:8080` inside the container and runs as UID 10001. It sets `REGISTRY_DB_PATH=/data/registry.db`, and `/data` is owned by UID 10001. There is no volume, so the database is lost with the container unless you mount one at `/data`.
+The image listens on `0.0.0.0:8080` inside the container and runs as UID 10001. It sets `REGISTRY_DB_PATH=/data/registry.db`, and `/data` is owned by UID 10001. There is no volume, so the database is lost with the container unless you mount one at `/data`. To keep it, mount a named volume:
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 -v registry-data:/data family-ai-registry
+```
+
+Docker creates `registry-data` on first use and copies the image's `/data` into it, ownership included, so UID 10001 can write the database. A host bind mount, such as `-v "$PWD/registry-data:/data"`, keeps the host directory's ownership instead: the directory must exist and UID 10001 must be able to write to it, for example after `sudo chown 10001 registry-data`. Otherwise the registry cannot open the database and exits.
