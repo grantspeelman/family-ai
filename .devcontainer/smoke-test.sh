@@ -75,7 +75,9 @@ in_container '
 pass "the rustup toolchain and cargo fetch work as vscode"
 
 # The command AGENTS.md documents, without the floor, which the coverage job owns,
-# and with its build output outside the checkout.
+# and with its build output outside the checkout. It also leaves out
+# `-- --include-ignored`: the ignored end-to-end tests need Flutter, Chrome and
+# the built services, and this checks only that the tool measures the workspace.
 in_container '
     set -e; cd /workspace
     CARGO_TARGET_DIR=/tmp/smoke-coverage cargo llvm-cov --workspace --locked --summary-only' \

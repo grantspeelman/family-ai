@@ -85,6 +85,8 @@ The dev container has `cargo-llvm-cov`, so you can run CI's coverage check befor
 cargo llvm-cov --workspace --locked --fail-under-lines 100 -- --include-ignored
 ```
 
+A run without the ignored end-to-end tests stays below 100%: the e2e harness and the services' end-to-end paths only run in those tests.
+
 The pre-commit hook does not run it. What isn't obvious:
 
 - The total counts every function and closure on its own: a closure that never runs, such as a `map_err` for an error no test reaches, is an uncovered line even when the line around it runs.
