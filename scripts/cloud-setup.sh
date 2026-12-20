@@ -346,12 +346,16 @@ install_chromedriver() {
   mkdir -p "$bin_dir"
   zip="$(mktemp)"
   src=""
+  # Expand now so EXIT still knows the temp path after locals go out of scope.
+  # shellcheck disable=SC2064
   trap "rm -f -- $(printf '%q' "$zip")" EXIT
   curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
     "https://storage.googleapis.com/chrome-for-testing-public/${CHROMEDRIVER_VERSION}/linux64/chromedriver-linux64.zip" \
     -o "$zip"
   echo "${CHROMEDRIVER_SHA256}  $zip" | sha256sum -c --quiet -
   src="$(mktemp -d)"
+  # Expand now so EXIT still knows the temp paths after locals go out of scope.
+  # shellcheck disable=SC2064
   trap "rm -rf -- $(printf '%q' "$src") $(printf '%q' "$zip")" EXIT
   unzip -q "$zip" -d "$src"
   install -m755 "$src/chromedriver-linux64/chromedriver" "$dest"
