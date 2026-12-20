@@ -13,9 +13,10 @@ bats_require_minimum_version 1.5.0
 setup() {
     SCRIPT="$BATS_TEST_DIRNAME/session-start.sh"
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-    MISE_VERSION="$(sed -nE 's/^MISE_VERSION=(.+)$/\1/p' "$SCRIPT")"
-    BATS_VERSION_PIN="$(sed -nE 's/^BATS_VERSION=(.+)$/\1/p' "$SCRIPT")"
-    BATS_COMMIT_PIN="$(sed -nE 's/^BATS_COMMIT=(.+)$/\1/p' "$SCRIPT")"
+    SETUP="$REPO_ROOT/scripts/cloud-setup.sh"
+    MISE_VERSION="$(sed -nE 's/^MISE_VERSION=(.+)$/\1/p' "$SETUP")"
+    BATS_VERSION_PIN="$(sed -nE 's/^BATS_VERSION=(.+)$/\1/p' "$SETUP")"
+    BATS_COMMIT_PIN="$(sed -nE 's/^BATS_COMMIT=(.+)$/\1/p' "$SETUP")"
     FAKES="$BATS_TEST_TMPDIR/fakes"
     TOOLBIN="$BATS_TEST_TMPDIR/toolbin"
     CALLS="$BATS_TEST_TMPDIR/calls"
@@ -324,8 +325,9 @@ install_fake_bats() {
 
 @test "settings.json command works when the project path has a space" {
     project="$BATS_TEST_TMPDIR/my project"
-    mkdir -p "$project/.claude/hooks" "$project/app"
+    mkdir -p "$project/.claude/hooks" "$project/app" "$project/scripts"
     cp "$SCRIPT" "$project/.claude/hooks/session-start.sh"
+    cp "$SETUP" "$project/scripts/cloud-setup.sh"
     command=$(jq -er '.hooks.SessionStart[0].hooks[0].command' "$REPO_ROOT/.claude/settings.json")
     CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$project" run sh -c "$command"
     [ "$status" -eq 0 ]

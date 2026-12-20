@@ -57,9 +57,9 @@ The `changes` job in `devcontainer-ci.yml` works out which jobs a PR needs, so a
 | Flutter app | `app/` | `app`, `e2e` |
 | Dev container | `.devcontainer/` | `image`, `smoke`, `tests`, `coverage`, `app`, `e2e`: every job that builds or uses its image |
 | Pre-commit hook | `lefthook.yml`, `.lefthook/` | `image` (its bats tests), `smoke` |
-| Scripts | `*.sh`, `*.bats`, and `.claude/` apart from the agent prompts | `image` (every bats file) |
+| Scripts | `*.sh`, `*.bats`, `.claude/` apart from the agent prompts, and `.cursor/` apart from Markdown | `image` (every bats file) |
 | Workflows | `.github/workflows/` | `workflows` |
-| Prose | `*.md` at the root or under `docs/`, and `.claude/agents/*.md` | none |
+| Prose | `*.md` at the root or under `docs/`, `.claude/agents/*.md`, and `.cursor/*.md` | none |
 | Everything | `.github/workflows/devcontainer-ci.yml`, `.github/ci/`, any path no rule above places, and an empty change list | every job |
 
 The rules:
@@ -76,7 +76,7 @@ A new job that may skip gets a gating `if:` on its own entry in the plan, an ent
 
 Bash scripts are tested with [bats-core](https://github.com/bats-core/bats-core), installed in the dev container. Tests live in `*.bats` files next to the script they cover and run with `bats <file>`. CI runs every tracked `*.bats` file automatically (the `image` job finds them with `git ls-files` and runs them in the built image, so the same pinned bats-core), so a new test needs no workflow change. The file must be committed (tracked) to be found, and CI fails if it finds none.
 
-Covered today: `.devcontainer/start.sh`, `postStartCommand.sh`, `entrypoint.sh`, the token-file check, the Rust version check, `.lefthook/placeholder.sh`, `.claude/skills/factory/allowed-paths.sh`, `.claude/skills/factory/stage.sh`, and CI's change detection and gate, `.github/ci/changed-jobs.sh` and `.github/ci/gate.sh`. `.lefthook/workflows.bats` and `.lefthook/rust-lint.bats` test the hook's workflow and Rust lint steps with real commits in disposable repos. Tests shim external commands (`docker`, `ssh-agent` and so on) and use temp dirs, never the real `HOME`. `.devcontainer/smoke-test.sh` is the deliberate exception: it builds and starts a real container, so it needs Docker and a network and CI runs it as its own step.
+Covered today: `.devcontainer/start.sh`, `postStartCommand.sh`, `entrypoint.sh`, the token-file check, the Rust version check, `.lefthook/placeholder.sh`, `.claude/skills/factory/allowed-paths.sh`, `.claude/skills/factory/stage.sh`, `.claude/hooks/session-start.sh`, `scripts/cloud-setup.sh`, the Grok Build entry points under `.cursor/`, and CI's change detection and gate, `.github/ci/changed-jobs.sh` and `.github/ci/gate.sh`. `.lefthook/workflows.bats` and `.lefthook/rust-lint.bats` test the hook's workflow and Rust lint steps with real commits in disposable repos. Tests shim external commands (`docker`, `ssh-agent` and so on) and use temp dirs, never the real `HOME`. `.devcontainer/smoke-test.sh` is the deliberate exception: it builds and starts a real container, so it needs Docker and a network and CI runs it as its own step.
 
 ## Testing Rust code
 
