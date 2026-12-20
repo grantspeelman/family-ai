@@ -136,16 +136,39 @@ make_stub_checkout() {
     done
 }
 
+# True when the live checkout is absent and this user can create it.
+# Walks up to the nearest existing ancestor so CI can skip when /agent is
+# missing or unwritable, without requiring root or changing permissions.
+live_checkout_can_be_created() {
+    local dir parent
+    if [ -e "$LIVE_CHECKOUT" ]; then
+        return 1
+    fi
+    dir=$(dirname "$LIVE_CHECKOUT")
+    while [ ! -e "$dir" ]; do
+        parent=$(dirname "$dir")
+        if [ "$parent" = "$dir" ]; then
+            return 1
+        fi
+        dir=$parent
+    done
+    [ -d "$dir" ] && [ -w "$dir" ] && [ -x "$dir" ]
+}
+
 # Create a temporary live checkout only when the real path is absent.
 # Refuse to write into or replace a live path that does not carry the owned
 # marker. Leftover owned stubs are reclaimed at suite/test start, not here.
+# Return 2 when the live parent cannot be created so callers can skip.
 create_owned_live_stub() {
     if [ -e "$LIVE_CHECKOUT" ]; then
         echo "refusing to clobber existing $LIVE_CHECKOUT" >&2
         return 1
     fi
-    mkdir -p "$(dirname "$LIVE_CHECKOUT")"
-    mkdir "$LIVE_CHECKOUT"
+    if ! live_checkout_can_be_created; then
+        return 2
+    fi
+    mkdir -p "$(dirname "$LIVE_CHECKOUT")" || return 2
+    mkdir "$LIVE_CHECKOUT" || return 2
     printf '%s\n' "$LIVE_STUB_TOKEN" > "$LIVE_CHECKOUT/$LIVE_STUB_MARKER"
     make_production_stub_checkout "$LIVE_CHECKOUT"
 }
@@ -165,6 +188,19 @@ cwd_after_cd_line() {
     bash -c 'cd "$1" && eval "$2" && pwd' _ "$start" "$line"
 }
 
+# Tests that need a live checkout call this. If the path already exists, leave
+# it alone. If it is absent and can be created, create an owned stub. If it is
+# absent and /agent or /agent/repos cannot be created, skip only this case.
+require_live_checkout_or_skip() {
+    if [ -e "$LIVE_CHECKOUT" ]; then
+        return 0
+    fi
+    if create_owned_live_stub; then
+        return 0
+    fi
+    skip "cannot create owned live stub at $LIVE_CHECKOUT"
+}
+
 @test "environment.json commands search the checkout candidate list after the required cd" {
     local field cmd
     for field in baseInstall install; do
@@ -177,7 +213,7 @@ cwd_after_cd_line() {
     local created=0
     local checkout agent stamp cmd
     if [ ! -e "$LIVE_CHECKOUT" ]; then
-        create_owned_live_stub
+        require_live_checkout_or_skip
         created=1
     fi
 
@@ -274,7 +310,7 @@ cwd_after_cd_line() {
         return 0
     fi
 
-    create_owned_live_stub
+    require_live_checkout_or_skip
     created=1
     other="$BATS_TEST_TMPDIR/other-checkout"
     make_stub_checkout "$other"
