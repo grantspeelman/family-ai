@@ -493,32 +493,42 @@ jobs:
     needs: changes
     if: fromJSON(needs.changes.outputs.jobs)['coverage']
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The run includes the end-to-end suite, so it gets the e2e job's limit.
+    timeout-minutes: 40
     env:
-      IMAGE: family-ai-devcontainer:ci
-      # Minimum workspace line coverage, in percent. Deliberately generous: it
-      # catches a collapse (tests not running, say), not normal drift. main
-      # measured 19.61% when this was set. Tighten it later with real data.
-      COVERAGE_FLOOR: 5
+      IMAGE: family-ai-devcontainer:coverage
+      # Minimum workspace line coverage, in percent. The owner chose 100%:
+      # every line runs under test, with nothing excluded, and every PR must
+      # keep it.
+      COVERAGE_FLOOR: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Built for the runner's user, as in the e2e job, so Flutter can write
+      # to its SDK when the Chrome tests build the app.
       - name: Build image
-        run: docker build -f .devcontainer/Dockerfile -t "$IMAGE" .
+        run: |
+          docker build -f .devcontainer/Dockerfile \
+            --build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)" \
+            -t "$IMAGE" .
 
-      # Runs the tests once, saves the totals as JSON for the summary step, then
-      # prints the per-file table and exits non-zero if line coverage is below
-      # COVERAGE_FLOOR. Run as the checkout's owner so target/ is writable and
-      # owned by the runner.
+      # Runs every test once, the ignored end-to-end tests included, so the e2e
+      # crate counts with no exclusions. cargo llvm-cov builds the services the
+      # e2e harness starts, with coverage, next to the tests, and the
+      # services' own runs count too. Saves the totals as JSON for the summary
+      # step, then prints the per-file table and exits non-zero if line
+      # coverage is below COVERAGE_FLOOR. Run as the checkout's owner so
+      # target/ is writable and owned by the runner.
       - name: Coverage
         run: |
           docker run --rm --entrypoint bash --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e COVERAGE_FLOOR \
             -v "$PWD:/repo" -w /repo "$IMAGE" \
             -euo pipefail -c '
-              cargo llvm-cov --workspace --locked --no-report
+              (cd app && flutter pub get --enforce-lockfile)
+              cargo llvm-cov --workspace --locked --no-report -- --include-ignored
               cargo llvm-cov report --json --summary-only --output-path target/llvm-cov-summary.json
               cargo llvm-cov report --summary-only --fail-under-lines "$COVERAGE_FLOOR"
             '

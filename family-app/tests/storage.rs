@@ -233,3 +233,46 @@ async fn a_data_dir_path_that_is_not_utf8_is_an_open_error_naming_it() {
     assert!(matches!(err, db::Error::Open(..)), "got {err:?}");
     assert!(err.to_string().starts_with("cannot open "), "{err}");
 }
+
+#[tokio::test]
+async fn a_migration_that_cannot_apply_is_a_migrate_error_naming_the_file() {
+    use diesel::{Connection, SqliteConnection, connection::SimpleConnection};
+
+    let dir = TempDir::new("migrate-conflict");
+    let path = dir.path().join(db::DB_FILE);
+    // A `notes` table made outside the migrations, so creating it fails.
+    SqliteConnection::establish(path.to_str().unwrap())
+        .unwrap()
+        .batch_execute("CREATE TABLE notes (other TEXT)")
+        .unwrap();
+
+    let Err(err) = db::open(dir.path()).await else {
+        panic!("a conflicting database opened");
+    };
+
+    assert!(matches!(err, db::Error::Migrate(..)), "got {err:?}");
+    assert!(
+        err.to_string()
+            .starts_with(&format!("cannot migrate {}: ", path.display())),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn a_database_file_that_cannot_be_opened_is_an_open_error_naming_it() {
+    let dir = TempDir::new("db-is-a-dir");
+    let path = dir.path().join(db::DB_FILE);
+    // A directory where the database file should be.
+    std::fs::create_dir(&path).unwrap();
+
+    let Err(err) = db::open(dir.path()).await else {
+        panic!("a directory opened as a database");
+    };
+
+    assert!(matches!(err, db::Error::Open(..)), "got {err:?}");
+    assert!(
+        err.to_string()
+            .starts_with(&format!("cannot open {}: ", path.display())),
+        "{err}"
+    );
+}

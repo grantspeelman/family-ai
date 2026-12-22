@@ -444,3 +444,77 @@ async fn request_bodies_use_flys_field_names_and_leave_out_unset_fields() {
         }})
     );
 }
+
+#[test]
+fn a_base_url_with_a_query_or_fragment_is_a_config_error() {
+    for value in ["http://host/?q=1", "http://host/#part"] {
+        let error = FlyConfig::new(value, None).unwrap_err();
+        assert!(matches!(error, FlyError::Config { .. }), "{error:?}");
+        assert!(
+            error
+                .to_string()
+                .contains("must not have a query or fragment"),
+            "{error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_404_with_no_fly_message_says_only_404() {
+    let (base, _) = replying(404, "not json").await;
+    let error = client(&base, None).create_app("a", "o").await.unwrap_err();
+    assert_eq!(error.to_string(), "Fly API returned 404");
+}
+
+#[test]
+fn an_invalid_app_name_error_says_which_names_are_invalid() {
+    assert_eq!(
+        FlyError::InvalidAppName.to_string(),
+        "a Fly app name cannot be empty, `.` or `..`"
+    );
+}
+
+/// A 200 whose body is cut short: the connection closes before the length the
+/// headers promised, so reading the body fails before any decoding.
+#[tokio::test]
+async fn a_body_cut_short_is_a_transport_error() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request).await;
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n{\"id\":")
+            .await;
+    });
+
+    let error = client(&base, None)
+        .create_machine("a", &bare_machine_request())
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, FlyError::Transport { .. }), "{error:?}");
+    assert!(error.to_string().contains(&base), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_variable_that_is_not_utf8_is_a_config_error_naming_it() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let error = FlyConfig::from_lookup(|name| {
+        (name == "FLY_API_HOSTNAME").then(|| OsString::from_vec(b"http://\xff".to_vec()))
+    })
+    .unwrap_err();
+
+    assert!(matches!(error, FlyError::Config { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .contains("FLY_API_HOSTNAME is not valid UTF-8"),
+        "{error}"
+    );
+}

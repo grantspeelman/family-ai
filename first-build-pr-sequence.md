@@ -35,7 +35,7 @@ Also in PR 0:
 | # | PR | Notes |
 | --- | --- | --- |
 | 1 | Scaffold the registry app | Done (merged). Empty GraphQL schema, deployable. No logic yet. |
-| 2 | Workspace tooling | Done (merged). Linting, duplication detection, complexity detection, coverage reporting, a dependency license check against the AGPL-compatible allowlist, wired into CI. Split into #45–#49, one job per tool. |
+| 2 | Workspace tooling | Done (merged). Linting, duplication detection, complexity detection, a 100% workspace line-coverage floor that every PR must keep (#142), a dependency license check against the AGPL-compatible allowlist, wired into CI. Split into #45–#49, one job per tool. |
 | 3 | Account creation mutation | Done (merged). Minimal — email and family name, stored in the registry's own metadata store. No Fly integration yet. |
 | 4 | Fly mock service | Done (merged). Imitates the create-app, create-volume, create-Machine endpoints. Actually boots the real family Rust app as its "Machine" and hands back its address. No Firecracker — API shape only. Split into #50, #54 and #59: the crate skeleton, the API endpoints, then wiring it to actually spawn the family app. |
 | 5 | Fly integration on the registry | Done (merged). Account creation calls the mock's API to create the family's app, volume and Machine. Swapping the mock for real Fly later shouldn't change this code, only the base URL. |
@@ -60,7 +60,7 @@ PRs 2–9 were queued for the factory as issues #45–#62, labelled `factory:bac
 **Decisions:**
 
 - Tooling is workspace-wide and set up once. PR 7 is folded into PR 2.
-- clippy + rustfmt and `cargo-deny` are strict gates and block feature work. Coverage, duplication and complexity fail only past generous thresholds and run alongside feature work. Tighten them later with real data.
+- clippy + rustfmt and `cargo-deny` are strict gates and block feature work. Coverage is a strict gate too: workspace line coverage is 100%, and every PR must keep it (#142). Duplication and complexity fail only past generous thresholds and run alongside feature work. Tighten them later with real data.
 - Plumbing is split from logic. Crate skeletons, dependency additions and CI wiring land in small PRs a human skims and merges. Each crate skeleton also widens the factory's allowed paths for that crate's `src/`, `tests/` and README, plus `migrations/*.sql` for apps with a database, so follow-up jobs stay inside them.
 - API contracts and data handling stay in small PRs that get a close human read. The approver escalates them.
 - One SQLite stack for the workspace: Diesel with `diesel_migrations` and a `deadpool-diesel` pool, on bundled SQLite, with each migration as `up.sql` and `down.sql` under each app's `migrations/`. It replaced `sqlx`, which pinned an old bundled SQLite and lagged on the fix for RUSTSEC-2026-0459. Diesel also checks queries against `schema.rs` at compile time.

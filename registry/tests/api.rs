@@ -76,3 +76,15 @@ async fn schema_file_matches_the_code() {
          UPDATE_SCHEMA=1 cargo test -p registry --test api schema_file_matches_the_code"
     );
 }
+
+#[tokio::test]
+async fn a_body_that_is_not_a_graphql_request_is_a_bad_request() {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/graphql")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("not json"))
+        .unwrap();
+    let (status, _) = send("graphql-not-json", request).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
