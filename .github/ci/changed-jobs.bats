@@ -123,6 +123,22 @@ jobs_run() {
     done
 }
 
+@test "a .cursor script or setting runs the image job, which runs every bats file" {
+    for path in .cursor/environment.json .cursor/grok-base-install.sh \
+        .cursor/grok-install.sh .cursor/grok-setup.bats scripts/cloud-setup.sh \
+        scripts/cloud-setup.bats; do
+        plan_for "$path"
+        [ "$status" -eq 0 ]
+        [ "$(jobs_run)" = "image" ] || { echo "$path ran: $(jobs_run)"; false; }
+    done
+}
+
+@test "a .cursor Markdown file runs no heavy job" {
+    plan_for .cursor/notes.md
+    [ "$status" -eq 0 ]
+    [ "$(jobs_run)" = "" ]
+}
+
 @test "areas add up: Rust plus app runs both sets" {
     plan_for registry/src/main.rs app/lib/main.dart
     [ "$status" -eq 0 ]

@@ -1,0 +1,8 @@
+{
+  "platform": "ubuntu",
+  "user": "ubuntu",
+  "chromeExecutablePath": "/usr/local/bin/google-chrome",
+  "baseInstall": "[ ! -d '/agent/repos/family-ai' ] || cd '/agent/repos/family-ai' || exit $?\nrepo=\"\"\nfor candidate in \"$PWD\" \"$PWD/workspace\" /workspace /agent/repos/family-ai; do\n  if [ -f \"$candidate/.cursor/grok-base-install.sh\" ]; then repo=\"$candidate\"; break; fi\ndone\n[ -n \"$repo\" ] || { echo \"family-ai checkout not found\" >&2; exit 1; }\nbash \"$repo/.cursor/grok-base-install.sh\"",
+  "install": "[ ! -d '/agent/repos/family-ai' ] || cd '/agent/repos/family-ai' || exit $?\nrepo=\"\"\nfor candidate in \"$PWD\" \"$PWD/workspace\" /workspace /agent/repos/family-ai; do\n  if [ -f \"$candidate/.cursor/grok-install.sh\" ]; then repo=\"$candidate\"; break; fi\ndone\n[ -n \"$repo\" ] || { echo \"family-ai checkout not found\" >&2; exit 1; }\nbash \"$repo/.cursor/grok-install.sh\"",
+  "start": ""
+}
