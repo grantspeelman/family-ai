@@ -102,10 +102,10 @@ jobs_run() {
     done
 }
 
-@test "a Flutter app change runs the app and end-to-end jobs" {
+@test "a Flutter app change runs the app, coverage and end-to-end jobs" {
     plan_for app/lib/main.dart app/pubspec.lock app/README.md
     [ "$status" -eq 0 ]
-    [ "$(jobs_run)" = "app e2e" ]
+    [ "$(jobs_run)" = "app coverage e2e" ]
 }
 
 @test "a pre-commit hook change runs the image and smoke jobs" {

@@ -8,7 +8,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
@@ -26,13 +26,41 @@ const BIN: &str = env!("CARGO_BIN_EXE_family-app");
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Kills the child on drop, so a failing assertion does not leak it.
+/// How long the app gets to exit after a stop signal.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Stops the child on drop, so a failing assertion does not leak it: SIGTERM
+/// first, so the app exits cleanly and its coverage data is written, then
+/// SIGKILL if it is still running after `STOP_TIMEOUT`.
 struct Running(Child);
+
+impl Running {
+    /// Sends `signal`, such as `TERM`, and waits up to `STOP_TIMEOUT` for the
+    /// app to exit. `None` if it is still running then.
+    fn stop_with(&mut self, signal: &str) -> Option<ExitStatus> {
+        if let Ok(Some(status)) = self.0.try_wait() {
+            return Some(status);
+        }
+        let _ = Command::new("kill")
+            .args([format!("-{signal}"), self.0.id().to_string()])
+            .status();
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        while Instant::now() < deadline {
+            if let Ok(Some(status)) = self.0.try_wait() {
+                return Some(status);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if self.stop_with("TERM").is_none() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
 }
 
@@ -325,5 +353,87 @@ fn without_the_variable_the_binary_sends_no_cors_headers() {
     assert!(
         !response.contains("access-control-"),
         "response: {response}"
+    );
+}
+
+#[test]
+fn sigterm_stops_the_app_cleanly() {
+    let dir = TempDir::new("sigterm");
+    let (mut running, _) = start(dir.path(), &free_addr());
+
+    let status = running.stop_with("TERM");
+
+    assert_eq!(
+        status.and_then(|status| status.code()),
+        Some(0),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn ctrl_c_stops_the_app_cleanly() {
+    let dir = TempDir::new("sigint");
+    let (mut running, _) = start(dir.path(), &free_addr());
+
+    let status = running.stop_with("INT");
+
+    assert_eq!(
+        status.and_then(|status| status.code()),
+        Some(0),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn an_address_in_use_exits_non_zero_naming_it() {
+    let dir = TempDir::new("in-use");
+    let holder = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = holder.local_addr().unwrap().to_string();
+
+    let output = Command::new(BIN)
+        .env("FAMILY_APP_DATA_DIR", dir.path())
+        .env("FAMILY_APP_ADDR", &addr)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("cannot listen on {addr}")),
+        "stderr: {stderr}"
+    );
+}
+
+/// Without `FAMILY_APP_ADDR` the app uses 127.0.0.1:8080. Something else may
+/// hold that port, so either outcome names the address.
+#[test]
+fn without_an_address_it_uses_the_default() {
+    let dir = TempDir::new("default-addr");
+    let mut command = Command::new(BIN);
+    command
+        .env("FAMILY_APP_DATA_DIR", dir.path())
+        .env_remove("FAMILY_APP_ADDR")
+        .stderr(Stdio::piped());
+    let mut running = Running(command.spawn().unwrap());
+    let chunks = read_in_background(running.0.stderr.take().unwrap());
+    let deadline = Instant::now() + START_TIMEOUT;
+    let mut log = String::new();
+    while !log.contains("127.0.0.1:8080") {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match chunks.recv_timeout(remaining) {
+            Ok(chunk) => log.push_str(&String::from_utf8_lossy(&chunk)),
+            Err(err) => panic!("no address in the log ({err:?}): {log}"),
+        }
+    }
+
+    assert!(
+        log.contains("listening on 127.0.0.1:8080")
+            || log.contains("cannot listen on 127.0.0.1:8080:"),
+        "{log}"
+    );
+    let status = running.stop_with("TERM");
+    assert!(
+        matches!(status.and_then(|status| status.code()), Some(0 | 1)),
+        "{status:?}"
     );
 }

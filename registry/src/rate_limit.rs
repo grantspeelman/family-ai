@@ -108,11 +108,6 @@ impl RateLimiter {
         self
     }
 
-    /// The most calls one client may make in a window.
-    pub fn max_calls(&self) -> u32 {
-        self.max_calls
-    }
-
     /// Counts a call from `client`. `true` if it is within the limit, and
     /// `false` if the client has used up its window, or if it is new and
     /// [`MAX_TRACKED_CLIENTS`] clients already have open windows.
@@ -234,6 +229,25 @@ mod tests {
         assert!(limiter.check(ip(1)));
         assert!(limiter.check(ip(1)));
         assert!(!limiter.check(ip(1)));
+    }
+
+    #[test]
+    fn a_window_that_ends_between_sweeps_starts_again() {
+        let clock = TestClock::new();
+        let limiter = limiter(1, &clock);
+        // The first call sweeps; the next sweep is due a window later.
+        assert!(limiter.check(ip(1)));
+        clock.advance(WINDOW / 6);
+        assert!(limiter.check(ip(2)));
+        // This sweep drops ip(1)'s window but keeps ip(2)'s.
+        clock.advance(WINDOW - WINDOW / 6);
+        assert!(limiter.check(ip(1)));
+        assert!(!limiter.check(ip(2)));
+        // ip(2)'s window has ended, and no sweep is due, so the call itself
+        // starts a new window.
+        clock.advance(WINDOW / 6);
+        assert!(limiter.check(ip(2)));
+        assert!(!limiter.check(ip(2)));
     }
 
     #[test]

@@ -21,10 +21,12 @@ JOBS=(app cargo-deny coverage duplication e2e family-app image registry smoke te
 # The jobs each area runs. The dev container image is the toolchain of every job
 # that builds it, so its area runs them all. The smoke test runs the workspace's
 # cargo fetch and coverage and the pre-commit hook, so Rust and hook changes run it.
+# The coverage job runs the end-to-end suite, Flutter app included, so app
+# changes run it too.
 declare -A AREA_JOBS=(
     [docs]=""
     [rust]="image smoke tests registry family-app cargo-deny coverage duplication e2e"
-    [app]="app e2e"
+    [app]="app coverage e2e"
     [devcontainer]="image smoke tests coverage app e2e"
     [hooks]="image smoke"
     [scripts]="image"

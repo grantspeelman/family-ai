@@ -325,15 +325,16 @@ impl FlyClient {
         })
     }
 
+    /// Reads the whole body, then parses it. A body that does not arrive in full
+    /// is a transport error; one that is not a `T` is a decode error. Reading
+    /// and parsing in one step would report both as decode errors.
     async fn decode<T: DeserializeOwned>(&self, response: Response) -> Result<T, FlyError> {
-        response.json().await.map_err(|error| {
-            if error.is_decode() {
-                FlyError::Decode {
-                    message: self.redact(causes(&error)),
-                }
-            } else {
-                self.transport_error(&error)
-            }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| self.transport_error(&error))?;
+        serde_json::from_slice(&body).map_err(|error| FlyError::Decode {
+            message: self.redact(format!("error decoding response body: {error}")),
         })
     }
 

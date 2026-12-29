@@ -77,13 +77,21 @@ Never bypass the hook with `--no-verify`. If it blocks a commit, fix the finding
 
 ### Coverage, locally
 
-The dev container has `cargo-llvm-cov`, so you can run CI's coverage check before pushing:
+Workspace line coverage is 100%, and new code must keep it there: every line runs under test, with no exclusions, no `#[coverage(off)]` and no nightly features. CI's `coverage` job fails on any uncovered line. Cover an error path with a test that reaches it, or restructure code no test can reach rather than leave it uncovered.
+
+The dev container has `cargo-llvm-cov`, so you can run CI's coverage check before pushing. Like CI, it runs the ignored end-to-end tests too, Chrome included (`e2e/README.md`):
 
 ```sh
-cargo llvm-cov --workspace --locked --fail-under-lines <COVERAGE_FLOOR>
+cargo llvm-cov --workspace --locked --fail-under-lines 100 -- --include-ignored
 ```
 
-Use the value of `COVERAGE_FLOOR` in the `coverage` job of `.github/workflows/devcontainer-ci.yml`. The pre-commit hook does not run it.
+A run without the ignored end-to-end tests stays below 100%: the e2e harness and the services' end-to-end paths only run in those tests.
+
+The pre-commit hook does not run it. What isn't obvious:
+
+- The total counts every function and closure on its own: a closure that never runs, such as a `map_err` for an error no test reaches, is an uncovered line even when the line around it runs.
+- A generic function counts as its best single instantiation, and a library function as its best single build (unit tests and integration tests build the crate separately), so one of them must run every line.
+- A process killed with SIGKILL writes no coverage; stop binaries under test with SIGTERM.
 
 ### On the PR
 

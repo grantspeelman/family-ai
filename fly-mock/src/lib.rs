@@ -35,10 +35,7 @@ const DEFAULT_REGION: &str = "mock";
 ///
 /// If `FLY_MOCK_MACHINE_PORT` is set but is not a valid port.
 pub fn app() -> Router {
-    match Settings::from_env() {
-        Ok(settings) => app_with(settings),
-        Err(message) => panic!("{message}"),
-    }
+    app_with(Settings::from_env().expect("invalid fly-mock settings"))
 }
 
 /// Builds the HTTP app with its own empty in-memory store and these settings.

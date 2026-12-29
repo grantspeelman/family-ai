@@ -48,7 +48,8 @@ impl Query {
         let Ok(id) = id.parse::<i64>() else {
             return Ok(None);
         };
-        let store = ctx.data::<AccountStore>().map_err(|_| internal_error())?;
+        // Every schema has the store: `schema_with_rate_limit` adds it.
+        let store = ctx.data::<AccountStore>()?;
         match store.get(id).await {
             Ok(account) => Ok(account.map(AccountProvisioning::from)),
             Err(_) => Err(internal_error()),
@@ -160,7 +161,9 @@ impl Mutation {
         // First, so every call counts, including ones that fail validation
         // or find the email taken, and a refused call takes no provisioning
         // slot and touches no store.
-        let limiter = ctx.data::<RateLimiter>().map_err(|_| internal_error())?;
+        // Every schema has the limiter and the store: `schema_with_rate_limit`
+        // adds them.
+        let limiter = ctx.data::<RateLimiter>()?;
         let client = ctx.data::<Client>().copied().unwrap_or(Client::Unknown);
         if !limiter.check(client) {
             return Err(coded_error(
@@ -202,7 +205,7 @@ impl Mutation {
                 "PROVISIONING_BUSY",
             ));
         };
-        let store = ctx.data::<AccountStore>().map_err(|_| internal_error())?;
+        let store = ctx.data::<AccountStore>()?;
         match store.create(email, family_name).await {
             Ok(account) => {
                 provisioner.spawn(store.clone(), account.id, slot);

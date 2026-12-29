@@ -45,11 +45,26 @@ async fn run<T: Send + 'static>(
     pool: &Pool,
     query: impl FnOnce(&mut SqliteConnection) -> QueryResult<T> + Send + 'static,
 ) -> Result<T, DbError> {
-    let conn = pool.get().await.map_err(|err| DbError(err.into()))?;
-    match conn.interact(query).await {
-        Ok(result) => result.map_err(|err| DbError(err.into())),
-        Err(err) => Err(DbError(db::interact_error(err))),
-    }
+    let conn = pool.get().await.map_err(no_connection)?;
+    conn.interact(query)
+        .await
+        .map_err(task_failed)?
+        .map_err(query_failed)
+}
+
+/// No pooled connection could be had.
+fn no_connection(err: deadpool_diesel::PoolError) -> DbError {
+    DbError(err.into())
+}
+
+/// The query's closure panicked or was cancelled on the blocking thread.
+fn task_failed(err: deadpool_diesel::InteractError) -> DbError {
+    DbError(db::interact_error(err))
+}
+
+/// The query itself failed.
+fn query_failed(err: diesel::result::Error) -> DbError {
+    DbError(err.into())
 }
 
 pub async fn create(
@@ -121,5 +136,38 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         pool.close();
+    }
+
+    #[tokio::test]
+    async fn a_failing_query_is_a_generic_500() {
+        let dir = TempDir::new("query-fails");
+        let pool = db::open(&dir.0).await.unwrap();
+
+        let err = run(&pool, |conn| {
+            diesel::sql_query("SELECT * FROM no_such_table").execute(conn)
+        })
+        .await
+        .unwrap_err();
+
+        assert!(err.0.to_string().contains("no_such_table"), "{err:?}");
+        let response = err.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        pool.close();
+    }
+
+    #[tokio::test]
+    async fn a_closed_pool_is_a_generic_500() {
+        let dir = TempDir::new("closed-pool");
+        let pool = db::open(&dir.0).await.unwrap();
+        let select_one = |conn: &mut SqliteConnection| {
+            diesel::connection::SimpleConnection::batch_execute(conn, "SELECT 1")
+        };
+        assert!(run(&pool, select_one).await.is_ok(), "it runs while open");
+        pool.close();
+
+        let err = run(&pool, select_one).await.unwrap_err();
+
+        let response = err.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::context;
 use crate::timing::Timing;
 
 /// One relayed call.
@@ -74,11 +75,9 @@ impl Recorder {
     ///
     /// A message, if no local port can be bound.
     pub fn start(upstream: SocketAddr) -> Result<Self, String> {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .map_err(|err| format!("recorder: binding a local port: {err}"))?;
-        let addr = listener
-            .local_addr()
-            .map_err(|err| format!("recorder: reading its address: {err}"))?;
+        let bound = TcpListener::bind("127.0.0.1:0");
+        let listener = context(bound, "recorder: binding a local port")?;
+        let addr = context(listener.local_addr(), "recorder: reading its address")?;
         let calls = Arc::new(Mutex::new(Vec::new()));
         let stopping = Arc::new(AtomicBool::new(false));
         let acceptor = {

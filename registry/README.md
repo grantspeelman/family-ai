@@ -14,7 +14,7 @@ REGISTRY_DB_PATH=target/registry.db cargo run -p registry
 
 Without `FLY_API_HOSTNAME`, the registry starts but logs that provisioning is disabled, and `createAccount` returns `PROVISIONING_UNAVAILABLE`. See [Provisioning](#provisioning) for running it against the Fly mock.
 
-It listens on `127.0.0.1:8080`. Set `REGISTRY_ADDR` to change that, for example `REGISTRY_ADDR=0.0.0.0:9000 cargo run -p registry`. Ctrl-C or SIGTERM stops it.
+It listens on `127.0.0.1:8080`. Set `REGISTRY_ADDR` to change that, for example `REGISTRY_ADDR=0.0.0.0:9000 cargo run -p registry`. Once listening it logs `registry: listening on <address>` with the address it actually bound, so with port `0` the line shows the port the system picked. If it cannot listen, for example because the address is in use, it names the address and exits with code 1. Ctrl-C or SIGTERM stops it cleanly, with exit code 0.
 
 ## Endpoints
 

@@ -3,7 +3,7 @@
 //! built services, Flutter or Chrome, so they run in every `cargo test`.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -302,4 +302,101 @@ fn a_dropped_recorder_stops_accepting() {
     drop(recorder);
 
     assert!(TcpStream::connect(addr).is_err());
+}
+
+/// Sends `request` through a recorder to a server that answers it with
+/// `response` and then closes. Returns what the client got, up to the close,
+/// and the calls the recorder recorded once the relay ended.
+fn relay_one(request: &[u8], response: &'static [u8]) -> (Vec<u8>, Vec<Call>) {
+    let (upstream, server) = scripted_server(vec![response], Duration::ZERO);
+    let recorder = Recorder::start(upstream).expect("starting the recorder");
+    let addr: SocketAddr = recorder.url()["http://".len()..].parse().expect("address");
+    let mut client = TcpStream::connect(addr).expect("connecting");
+    client.write_all(request).expect("writing");
+    // No more calls: the relay ends once this one is through, or fails.
+    client
+        .shutdown(Shutdown::Write)
+        .expect("closing the request side");
+    let got = read_all(&mut client);
+    server.join().expect("the server");
+    (got, recorder.calls())
+}
+
+const GET_X: &[u8] = b"GET /x HTTP/1.1\r\nhost: x\r\n\r\n";
+
+#[test]
+fn the_recorder_records_nothing_when_the_server_closes_without_a_response() {
+    let (got, calls) = relay_one(GET_X, b"");
+    assert_eq!(got, b"");
+    assert_eq!(calls, []);
+}
+
+#[test]
+fn the_recorder_records_nothing_when_the_server_closes_inside_a_head() {
+    let (got, calls) = relay_one(GET_X, b"HTTP/1.1 200 OK\r\ncontent-");
+    assert_eq!(got, b"");
+    assert_eq!(calls, []);
+}
+
+#[test]
+fn the_recorder_records_nothing_when_a_body_is_cut_short() {
+    const SHORT: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nabc";
+    let (got, calls) = relay_one(GET_X, SHORT);
+    assert_eq!(got, SHORT, "the bytes that came are passed on");
+    assert_eq!(calls, []);
+}
+
+#[test]
+fn the_recorder_records_nothing_when_a_chunked_body_has_no_end() {
+    const UNENDED: &[u8] = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n0\r\n";
+    let (got, calls) = relay_one(GET_X, UNENDED);
+    assert_eq!(got, UNENDED);
+    assert_eq!(calls, []);
+}
+
+#[test]
+fn the_recorder_records_nothing_after_a_bad_chunk_size() {
+    const BAD: &[u8] = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nzz\r\n";
+    let (got, calls) = relay_one(GET_X, BAD);
+    assert_eq!(got, BAD);
+    assert_eq!(calls, []);
+}
+
+#[test]
+fn the_recorder_relays_a_chunked_request_body() {
+    const CHUNKED_REQUEST: &[u8] = b"POST /v1/apps HTTP/1.1\r\nhost: x\r\n\
+        transfer-encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n";
+    // Reads the whole request, up to the chunked body's end, before it
+    // answers, so it never closes with request bytes unread.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binding");
+    let upstream = listener.local_addr().expect("address");
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accepting");
+        let mut request = Vec::new();
+        let mut chunk = [0; 256];
+        while !request.ends_with(b"0\r\n\r\n") {
+            let n = stream.read(&mut chunk).expect("reading");
+            assert!(n > 0, "the request ended early");
+            request.extend_from_slice(&chunk[..n]);
+        }
+        stream.write_all(CREATED).expect("writing");
+        request
+    });
+    let recorder = Recorder::start(upstream).expect("starting the recorder");
+    let addr: SocketAddr = recorder.url()["http://".len()..].parse().expect("address");
+
+    let mut client = TcpStream::connect(addr).expect("connecting");
+    client.write_all(CHUNKED_REQUEST).expect("writing");
+    client
+        .shutdown(Shutdown::Write)
+        .expect("closing the request side");
+
+    assert_eq!(read_all(&mut client), CREATED);
+    assert_eq!(server.join().expect("the server"), CHUNKED_REQUEST);
+    let seen: Vec<(String, String, u16)> = recorder
+        .calls()
+        .into_iter()
+        .map(|c| (c.method, c.path, c.status))
+        .collect();
+    assert_eq!(seen, [("POST".to_owned(), "/v1/apps".to_owned(), 201)]);
 }

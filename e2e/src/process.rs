@@ -156,10 +156,10 @@ fn signal(signal: &str, pgid: u32) {
 /// so Linux only.
 #[must_use]
 pub fn live_processes_in_group(pgid: u32) -> Vec<u32> {
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    entries
+    // No `/proc` means no processes to find.
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
         .filter(|pid| {
             fs::read_to_string(format!("/proc/{pid}/stat"))

@@ -10,7 +10,7 @@ use deadpool_diesel::{
     InteractError, Runtime,
     sqlite::{Hook, HookError, Manager},
 };
-use diesel::connection::SimpleConnection;
+use diesel::{connection::SimpleConnection, result::QueryResult};
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 
 pub use deadpool_diesel::sqlite::Pool;
@@ -94,17 +94,58 @@ fn pool(path: &Path) -> Result<Pool, BoxError> {
         .create_timeout(Some(ACQUIRE_TIMEOUT))
         .post_create(Hook::async_fn(|conn, _| {
             Box::pin(async move {
-                conn.interact(|conn| conn.batch_execute(CONNECTION_PRAGMAS))
-                    .await
-                    .map_err(|err| HookError::message(interact_error(err).to_string()))?
-                    .map_err(|err| HookError::message(format!("cannot set pragmas: {err}")))
+                pragmas_set(
+                    conn.interact(|conn| conn.batch_execute(CONNECTION_PRAGMAS))
+                        .await,
+                )
             })
         }))
         .build()?;
     Ok(pool)
 }
 
+/// The hook result for setting [`CONNECTION_PRAGMAS`] on a new connection.
+fn pragmas_set(set: Result<QueryResult<()>, InteractError>) -> Result<(), HookError> {
+    match set {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(HookError::message(format!("cannot set pragmas: {err}"))),
+        Err(err) => Err(HookError::message(interact_error(err).to_string())),
+    }
+}
+
 /// A query's closure panicked or was cancelled on the blocking thread.
 pub(crate) fn interact_error(err: InteractError) -> BoxError {
     format!("database task failed: {err}").into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hook's error message; fails if the hook passed or failed some
+    /// other way.
+    fn message(result: Result<(), HookError>) -> String {
+        assert!(matches!(&result, Err(HookError::Message(_))), "{result:?}");
+        result.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn pragmas_that_are_set_pass_the_hook() {
+        assert!(pragmas_set(Ok(Ok(()))).is_ok());
+    }
+
+    #[test]
+    fn pragmas_that_fail_fail_the_hook_with_the_error() {
+        let result = pragmas_set(Ok(Err(diesel::result::Error::NotFound)));
+        assert_eq!(message(result), "cannot set pragmas: Record not found");
+    }
+
+    #[test]
+    fn a_panicked_pragma_task_fails_the_hook() {
+        let result = pragmas_set(Err(InteractError::Panic(Box::new("boom"))));
+        assert!(
+            message(result).starts_with("database task failed: "),
+            "the interact error's text"
+        );
+    }
 }

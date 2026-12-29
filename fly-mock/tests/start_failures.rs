@@ -72,3 +72,33 @@ async fn machine_with_no_mounts_returns_500_and_starts_nothing() {
     assert!(body["error"].as_str().unwrap().contains("mount"), "{body}");
     assert!(!marker.exists(), "the binary was started");
 }
+
+#[tokio::test]
+async fn a_volume_directory_that_cannot_be_created_returns_500_and_starts_nothing() {
+    let root = TempDir::new();
+    let marker = root.path().join("ran");
+    let script = root.path().join("mark.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A file where the data root should be, so no volume directory fits under it.
+    let data_root = root.path().join("not-a-dir");
+    std::fs::write(&data_root, "").unwrap();
+    let app = app_with(settings(&script, &data_root));
+    let volume = app_with_volume(&app).await;
+
+    let (status, body) = post(&app, MACHINES, machine_body(&volume)).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot create volume directory"),
+        "{body}"
+    );
+    assert!(!marker.exists(), "the binary was started");
+}

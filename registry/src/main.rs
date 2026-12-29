@@ -4,103 +4,99 @@ use registry::{
     fly::{FlyClient, FlyConfig},
     provisioning::{Provisioner, machine_port_from},
 };
-use std::net::SocketAddr;
+use std::{error::Error, future::Future, net::SocketAddr, process::ExitCode};
 
-use tokio::{net::TcpListener, signal};
+use tokio::net::TcpListener;
 
 const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 const FLY_HOSTNAME_VAR: &str = "FLY_API_HOSTNAME";
 
 #[tokio::main]
-async fn main() {
-    let provisioner = provisioner_from_env().unwrap_or_else(|err| {
-        eprintln!("registry: {err}");
-        std::process::exit(1);
-    });
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("registry: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Starts the server and runs it until Ctrl-C or SIGTERM. The error is the
+/// startup failure or server error to report, without the `registry: ` prefix.
+async fn run() -> Result<(), Box<dyn Error>> {
+    // Listen for the stop signals before announcing the address, so a signal
+    // sent as soon as the address is printed still stops the server cleanly.
+    let shutdown = shutdown()?;
+    let provisioner = provisioner_from_env()?;
     if provisioner.is_none() {
         eprintln!(
             "registry: {FLY_HOSTNAME_VAR} is not set, so provisioning is disabled \
              and createAccount returns PROVISIONING_UNAVAILABLE"
         );
     }
-    let db_path = match db_path_from(|name| std::env::var_os(name)) {
-        Ok(path) => path,
-        Err(err) => {
-            eprintln!("registry: {err}");
-            std::process::exit(1);
-        }
-    };
-    let store = match AccountStore::open(&db_path).await {
-        Ok(store) => store,
-        Err(err) => {
-            eprintln!("registry: cannot open {}: {err}", db_path.display());
-            std::process::exit(1);
-        }
-    };
-    match store.fail_interrupted().await {
-        Ok(0) => {}
-        Ok(count) => eprintln!("registry: marked {count} interrupted provisioning(s) as failed"),
-        Err(err) => {
-            eprintln!("registry: cannot mark interrupted provisioning as failed: {err}");
-            std::process::exit(1);
-        }
+    let db_path = db_path_from(|name| std::env::var_os(name))?;
+    let store = AccountStore::open(&db_path)
+        .await
+        .map_err(|err| format!("cannot open {}: {err}", db_path.display()))?;
+    let count = store
+        .fail_interrupted()
+        .await
+        .map_err(|err| format!("cannot mark interrupted provisioning as failed: {err}"))?;
+    if count > 0 {
+        eprintln!("registry: marked {count} interrupted provisioning(s) as failed");
     }
-    let addr = std::env::var("REGISTRY_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_string());
-    let listener = match TcpListener::bind(&addr).await {
-        Ok(listener) => listener,
-        Err(err) => {
-            eprintln!("registry: cannot listen on {addr}: {err}");
-            std::process::exit(1);
-        }
-    };
-    match listener.local_addr() {
-        Ok(local) => eprintln!("registry: listening on {local}"),
-        Err(_) => eprintln!("registry: listening on {addr}"),
-    }
+    let addr = std::env::var("REGISTRY_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
+    let listener = TcpListener::bind(&addr)
+        .await
+        .map_err(|err| format!("cannot listen on {addr}: {err}"))?;
+    // The bound address, so a port of 0 shows the port the OS picked.
+    let bound = listener
+        .local_addr()
+        .map_or(addr, |bound| bound.to_string());
+    eprintln!("registry: listening on {bound}");
     let allowed_origins = AllowedOrigins::from_lookup(|name| std::env::var_os(name));
     let app = registry::app_with_cors(store, provisioner, allowed_origins);
-    if let Err(err) = axum::serve(
+    axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown())
-    .await
-    {
-        eprintln!("registry: server error: {err}");
-        std::process::exit(1);
-    }
+    .with_graceful_shutdown(shutdown)
+    .await?;
+    Ok(())
 }
 
 /// Reads the Fly and machine port config. `Ok(None)` when `FLY_API_HOSTNAME`
 /// is unset or empty. Errors name the variable and never contain the token.
-fn provisioner_from_env() -> Result<Option<Provisioner>, String> {
+fn provisioner_from_env() -> Result<Option<Provisioner>, Box<dyn Error>> {
     let machine_port = machine_port_from(|name| std::env::var_os(name))?;
     if std::env::var_os(FLY_HOSTNAME_VAR).is_none_or(|value| value.is_empty()) {
         return Ok(None);
     }
-    let config = FlyConfig::from_env().map_err(|err| err.to_string())?;
-    let client = FlyClient::new(config).map_err(|err| err.to_string())?;
+    let client = FlyClient::new(FlyConfig::from_env()?)?;
     Ok(Some(Provisioner::new(client, machine_port)))
 }
 
-/// Resolves on Ctrl-C or SIGTERM, so `docker stop` ends the server cleanly.
-async fn shutdown() {
-    let ctrl_c = async {
-        let _ = signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
-            Ok(mut term) => {
-                term.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
+/// Resolves on Ctrl-C (SIGINT) or SIGTERM, so `docker stop` ends the server
+/// cleanly. The handlers are registered when this is called, and if one
+/// cannot be, startup fails rather than leaving a server that can't stop.
+#[cfg(unix)]
+fn shutdown() -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {},
+            _ = terminate.recv() => {},
         }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
+    })
+}
+
+/// Resolves on Ctrl-C.
+#[cfg(not(unix))]
+fn shutdown() -> std::io::Result<impl Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }
