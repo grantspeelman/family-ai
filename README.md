@@ -39,10 +39,11 @@ family-ai is being built the careful way round: guardrails first, house second. 
 | The plan for the whole build | [first-build-pr-sequence.md](first-build-pr-sequence.md) |
 | The house rules (for humans and agents) | [AGENTS.md](AGENTS.md) and [docs/conventions.md](docs/conventions.md) |
 | A dev environment | [.devcontainer/README.md](.devcontainer/README.md) |
+| Claude Code or Grok Build cloud | [docs/cloud.md](docs/cloud.md) |
 
 ## Local setup with mise
 
-The dev container is still the main dev environment. To get the same tools without it, use [mise](https://mise.jdx.dev). `mise.toml` pins the tools and `mise.lock` pins their downloads and checksums.
+The dev container is still the main local environment. Cloud agents on Claude Code or Grok Build use the cloud setup in [docs/cloud.md](docs/cloud.md) instead of the container. To get the same tools on a machine without the container, use [mise](https://mise.jdx.dev). `mise.toml` pins the tools and `mise.lock` pins their downloads and checksums.
 
 1. Install mise and activate it in your shell, so its tools are on `PATH`: see [Getting started](https://mise.jdx.dev/getting-started.html).
 2. From the repo root, run `mise trust` (first use only), then `mise install`.

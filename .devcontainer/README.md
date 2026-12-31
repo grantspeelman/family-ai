@@ -1,7 +1,9 @@
 # Dev container
 
-A container for working on family-ai with Claude Code, permission prompts off,
-without handing Claude the rest of the machine.
+A container for working on family-ai locally with Claude Code, permission
+prompts off, without handing Claude the rest of the machine. Cloud agents on
+Claude Code or Grok Build do not use this container; they use the cloud setup
+in [docs/cloud.md](../docs/cloud.md).
 
 ## Getting in
 
@@ -208,5 +210,7 @@ files in temp dirs (including symlinks). It needs no Docker: run it with
 tracked `*.bats` file, automatically.
 
 Besides that, `start.bats`, `post-start.bats` and `entrypoint.bats` test the
-scripts here, `.lefthook/placeholder.bats` the hook helper, and
-`.claude/hooks/session-start.bats` the SessionStart hook, with shimmed commands.
+scripts here, `.lefthook/placeholder.bats` the hook helper,
+`.claude/hooks/session-start.bats` the SessionStart hook,
+`scripts/cloud-setup.bats` the shared cloud setup, and `.cursor/grok-setup.bats`
+the Grok Build entry points, with shimmed commands.

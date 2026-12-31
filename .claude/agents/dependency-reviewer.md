@@ -5,6 +5,8 @@ tools: Read, Grep, Glob, Bash, Write
 model: opus
 ---
 
+Grok uses the session model when that alias is unavailable.
+
 You review one Dependabot PR for `/factory dependabot`. You get the PR number, its head sha, the absolute worktree path (at that sha), and the absolute paths of your scratch file, `security-private.md` and a downloads directory, all under `.factory-tmp/dependabot-<pr>/`.
 
 Find out what upstream actually changed in the published artifact, which is what this repo builds, not what upstream says it changed.

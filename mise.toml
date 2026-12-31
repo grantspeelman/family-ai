@@ -8,9 +8,9 @@
 #
 # Tools use mise's http backend with the upstream release URLs, rather than the
 # aqua or github backends. Those backends read release data from the GitHub API
-# when locking or installing, which Claude Code cloud sessions cannot reach for
-# third-party repos; plain release downloads work everywhere. Where upstream
-# publishes checksums, checksum_url points at them and `mise lock` records those.
+# when locking or installing, which cloud sessions cannot reach for third-party
+# repos; plain release downloads work everywhere. Where upstream publishes
+# checksums, checksum_url points at them and `mise lock` records those.
 #
 # Not covered here:
 # - Rust: rust-toolchain.toml pins it, and rustup reads that file in any shell,
@@ -20,7 +20,7 @@
 #   sqlite, build-essential and pkg-config: install them with the OS package manager.
 # - Flutter on Linux arm64: Flutter publishes no Linux arm64 SDK archive.
 
-# The mise version that .claude/hooks/session-start.sh installs.
+# The mise version that scripts/cloud-setup.sh installs for Claude and Grok cloud.
 min_version = "2026.12.7"
 
 [settings]
@@ -79,9 +79,9 @@ version = "0.9.1"
 url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v{{ version }}/cargo-llvm-cov-{{ arch(x64='x86_64', arm64='aarch64') }}-{{ os(linux='unknown-linux-musl', macos='apple-darwin') }}.tar.gz"
 
 # bats-core has no release assets, so this is GitHub's archive of the tag.
-# Cloud sessions cannot download that archive, so .claude/hooks/session-start.sh
-# leaves http:bats out of mise there and installs bats from a git checkout of the
-# pinned commit of that tag. Keep BATS_VERSION in that hook in step with this
+# Cloud sessions cannot download that archive, so scripts/cloud-setup.sh leaves
+# http:bats out of mise there and installs bats from a git checkout of the
+# pinned commit of that tag. Keep BATS_VERSION in that script in step with this
 # version.
 [tools."http:bats"]
 version = "1.14.0"
@@ -97,7 +97,8 @@ url = "https://github.com/pmd/pmd/releases/download/pmd_releases%2F{{ version }}
 # Java runtime for PMD: the Eclipse Temurin 25 LTS JRE from Adoptium's GitHub
 # releases. It differs on purpose from the dev container, which uses Ubuntu's
 # default-jre-headless and has no Java version pin to match. mise's java backend reads its version list from a host that cloud
-# sessions cannot reach, so this uses the http backend too.
+# sessions cannot reach, so this uses the http backend too. The shared cloud
+# setup installs this runtime with the other mise tools.
 [tools."http:temurin-jre"]
 version = "25.0.5.1+2"
 url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-{{ version | replace(from='+', to='%2B') }}/OpenJDK25U-jre_{{ arch(arm64='aarch64') }}_{{ os(macos='mac') }}_hotspot_{{ version | replace(from='+', to='_') }}.tar.gz"

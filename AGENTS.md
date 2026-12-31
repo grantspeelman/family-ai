@@ -1,8 +1,8 @@
 # AGENTS.md
 
-This is the single entry point for coding agents, including Claude Code. Read it in full before changing anything.
+This is the single entry point for coding agents on Claude Code and Grok Build. Read it in full before changing anything.
 
-Development should happen inside the dev container. `.devcontainer/README.md` explains how to start it.
+Local work happens inside the dev container. `.devcontainer/README.md` explains how to start it. Cloud agents, whether Claude Code on the web or Grok Build, do not enter that container; they use the cloud setup in [docs/cloud.md](docs/cloud.md).
 
 family-ai is a public repo licensed under AGPL-3.0. There is no `CLAUDE.md`.
 
@@ -35,9 +35,9 @@ Write the outcome, the rules and what isn't obvious, not how to do it. If you wo
 
 `/factory` (`.claude/skills/factory/SKILL.md`) takes a feature through spec, build, reviews and approval to a merged PR. These are standing decisions. Change them only with the owner's agreement.
 
-- **Auto-merge is intentional.** APPROVE, every check the base branch's rules require passing (with `ci` green) and a clean allowed-paths check merge with no human gate. The factory runs inside the dev container, which is the boundary for code that runs locally. Don't add a human merge gate because a scanner or reviewer suggests one. Answer such findings by pointing to this decision. Do fix any bypass of the trusted-input filter or the allowed-paths check.
-- **Least-privilege token.** The factory needs one token, `GH_TOKEN`, a fine-grained token for this repo only. It keeps its state on the repo's issues, with labels and its own comments. Prefer designs that need no new permission: for example, a cancelled `ci` goes to needs-human instead of needing Actions write. Setup is in `.devcontainer/README.md`, "GitHub token".
-- **Dependabot lane.** `/factory dependabot` reviews Dependabot PRs and auto-merges patch and minor bumps; a major update of a direct dependency goes to a human. It runs daily from a Claude Code cloud scheduled task and uses `gh api` REST only.
+- **Auto-merge is intentional.** APPROVE, every check the base branch's rules require passing (with `ci` green) and a clean allowed-paths check merge with no human gate. Local factory runs happen inside the dev container, which is the boundary for code that runs locally. Cloud factory runs use the cloud setup instead of that container. Don't add a human merge gate because a scanner or reviewer suggests one. Answer such findings by pointing to this decision. Do fix any bypass of the trusted-input filter or the allowed-paths check.
+- **Least-privilege token.** When a token is provided it is `GH_TOKEN`, a fine-grained token for this repo only. On a cloud session the existing GitHub login is enough; do not require `GH_TOKEN` on Grok cloud. Never print a token. The factory keeps its state on the repo's issues, with labels and its own comments. Prefer designs that need no new permission: for example, a cancelled `ci` goes to needs-human instead of needing Actions write. Setup is in `.devcontainer/README.md`, "GitHub token".
+- **Dependabot lane.** `/factory dependabot` reviews Dependabot PRs and auto-merges patch and minor bumps; a major update of a direct dependency goes to a human. It runs daily from a Claude Code cloud scheduled task or a Grok Build Automation and uses the GitHub REST API only.
 
 ## Where things are
 
@@ -51,9 +51,11 @@ Write the outcome, the rules and what isn't obvious, not how to do it. If you wo
 | `fly-mock/` | The Fly mock: a local stand-in for Fly's Machines API, so local dev and CI need no Fly token. `fly-mock/README.md` explains it. |
 | `registry/` | The registry app: a Rust GraphQL API. `registry/README.md` explains it. |
 | `.devcontainer/` | The dev container. `.devcontainer/README.md` explains it. |
-| `.claude/skills/factory/` | The `/factory` skill: the orchestrator of the software factory. Its `SKILL.md` has the loop and the commands; its scripts are the stage changes and the allowed-paths checks, each with a Dependabot version. |
-| `.claude/agents/` | The factory's subagents, one file per loop step. |
-| `.claude/hooks/`, `.claude/settings.json` | The SessionStart hook for Claude Code on the web, and the settings that register it. It installs the mise tools, fetches crates and builds the workspace. It does nothing outside a cloud session. |
+| `scripts/cloud-setup.sh` | Shared cloud setup for Claude Code on the web and Grok Build. Installs the pinned toolchain both platforms need. |
+| `.cursor/environment.json` | Grok Build cloud environment. Its install scripts call the shared cloud setup. Grok reads `.claude/skills` and `.claude/agents`. |
+| `.claude/skills/factory/` | The `/factory` skill: the orchestrator of the software factory. Its `SKILL.md` has the loop and the commands; its scripts are the stage changes and the allowed-paths checks, each with a Dependabot version. Grok reads this skill. |
+| `.claude/agents/` | The factory's subagents, one file per loop step. Grok reads these agents. |
+| `.claude/hooks/`, `.claude/settings.json` | The SessionStart hook for Claude Code on the web, and the settings that register it. It installs the gps-skills plugin, then runs the shared cloud setup. It does nothing outside a cloud session. Grok cannot install a Claude plugin from these settings; that is owner setup, in [docs/cloud.md](docs/cloud.md). |
 | `.env.example` | Names of host environment variables the container reads, without values. Real `.env` files are gitignored and never committed. |
 | `mise.toml`, `mise.lock` | Dev tool pins for [mise](https://mise.jdx.dev), and the lockfile with their download URLs and checksums. Keep the versions in step with `.devcontainer/Dockerfile`. |
 | `rust-toolchain.toml` | The Rust toolchain that rustup installs for this repo. |
@@ -71,7 +73,7 @@ Write tests first, following TDD, and run the tests for the code you change. Kee
 
 `lefthook.yml` defines the pre-commit checks: secret scans, plus lints for the files you stage. The Rust lints check the whole workspace, not just staged files, so fix every finding before committing. `cargo fmt --all` applies the formatting. Run `cargo deny --locked check` from the repo root to check dependencies by hand.
 
-`.devcontainer/postStartCommand.sh` installs lefthook into `.git/hooks`. Commits made inside the dev container run the hook. Commits outside it skip the hook.
+`.devcontainer/postStartCommand.sh` installs lefthook into `.git/hooks`. Commits made inside the dev container run the hook. Cloud setup also installs lefthook, so commits from a Claude or Grok cloud session run the hook. Commits outside those environments skip the hook.
 
 Never bypass the hook with `--no-verify`. If it blocks a commit, fix the finding. Every allowlist entry needs a written reason.
 

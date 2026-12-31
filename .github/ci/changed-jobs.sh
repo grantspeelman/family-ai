@@ -53,6 +53,8 @@ areas_of() {
         .claude/agents/*.md) areas+=(docs) ;;
         # Scripts and settings that the image job's bats tests run or read.
         .claude/*) areas+=(scripts) ;;
+        .cursor/*.md) areas+=(docs) ;;
+        .cursor/*) areas+=(scripts) ;;
     esac
     case "$path" in
         *.sh | *.bats) areas+=(scripts) ;;
